@@ -52,6 +52,7 @@ export class WorldRenderer {
     // Camera (angled top-down tactical perspective)
     const aspect = (window.innerWidth || 1) / Math.max(1, window.innerHeight || 1);
     this.camera = new THREE.PerspectiveCamera(42, aspect, 0.5, 220);
+    this.camScale = 1.0;
     this.camFocus = new THREE.Vector3(0, 0, 0);
     this.camera.position.set(0, CAMERA_OFFSET_Y, CAMERA_OFFSET_Z);
     this.camera.lookAt(this.camFocus);
@@ -3294,10 +3295,11 @@ export class WorldRenderer {
       if (this.shakeIntensity < 0.003) this.shakeIntensity = 0;
     }
 
+    const scale = this.camScale || 1.0;
     this.camera.position.set(
       this.camFocus.x + sx,
-      CAMERA_OFFSET_Y + sy,
-      this.camFocus.z + CAMERA_OFFSET_Z + sz
+      CAMERA_OFFSET_Y * scale + sy,
+      this.camFocus.z + CAMERA_OFFSET_Z * scale + sz
     );
     this.camera.lookAt(this.camFocus.x + sx * 0.35, 0, this.camFocus.z + sz * 0.35);
   }
@@ -3343,9 +3345,25 @@ export class WorldRenderer {
   }
 
   resize() {
-    const width = window.innerWidth || 1;
-    const height = window.innerHeight || 1;
-    this.camera.aspect = width / Math.max(1, height);
+    const vv = window.visualViewport;
+    const width = Math.max(1, Math.round(vv?.width || window.innerWidth || 1));
+    const height = Math.max(1, Math.round(vv?.height || window.innerHeight || 1));
+    const aspect = width / height;
+
+    // Adaptive framing for portrait phones (e.g. S24 Ultra 412x915) & ultra-wide mobile landscape
+    if (aspect < 0.85) {
+      const t = Math.max(0, Math.min(1, (0.85 - aspect) / 0.42));
+      this.camera.fov = 44 + t * 14; // up to 58 deg on 20:9 portrait so horizontal view stays wide
+      this.camScale = 1.04 + t * 0.22;
+    } else if (height <= 540 && aspect > 1.75) {
+      this.camera.fov = 44;
+      this.camScale = 0.94;
+    } else {
+      this.camera.fov = 42;
+      this.camScale = 1.0;
+    }
+
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height);

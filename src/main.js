@@ -77,9 +77,15 @@ function initApp() {
   // Bind virtual touch controls & HUD action triggers
   hud.bindTouchControls(engine);
 
-  // Keep renderer sized to viewport
-  world.resize();
-  window.addEventListener('resize', () => world.resize());
+  // Keep renderer sized to viewport (including mobile visualViewport & rotation)
+  const syncViewport = () => world.resize();
+  syncViewport();
+  window.addEventListener('resize', syncViewport);
+  window.visualViewport?.addEventListener('resize', syncViewport);
+  window.addEventListener('orientationchange', () => {
+    syncViewport();
+    setTimeout(syncViewport, 140);
+  });
 
   // Unlock Web Audio context on first user gesture
   const unlockAudio = () => {

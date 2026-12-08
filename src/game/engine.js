@@ -133,9 +133,10 @@ export class StrikeOpsEngine {
       aimX: 0,
       aimY: 0,
       aiming: false,
-      autoFire: false,
-      active: false
+      autoFire: true,
+      active: Boolean('ontouchstart' in window || navigator.maxTouchPoints > 0)
     };
+    this._lastTouchTs = 0;
     this.interactHeld = false;
 
     // Loop control
@@ -272,7 +273,22 @@ export class StrikeOpsEngine {
       }
     });
 
+    window.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') {
+        this._lastTouchTs = performance.now();
+        this.touch.active = true;
+      }
+    }, { passive: true });
+
     window.addEventListener('mousemove', (e) => {
+      // Ignore synthetic compatibility mousemove events fired by mobile touch browsers
+      if (
+        e.sourceCapabilities?.firesTouchEvents ||
+        performance.now() - this._lastTouchTs < 900 ||
+        this.hud?.touchEnabled
+      ) {
+        return;
+      }
       if (this.pointerLocked) {
         const clamped = clampCursorToCanvas(
           this.mouse.clientX + (e.movementX || 0),
@@ -295,6 +311,13 @@ export class StrikeOpsEngine {
     if (this.canvas) {
       this.canvas.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;
+        if (
+          e.sourceCapabilities?.firesTouchEvents ||
+          performance.now() - this._lastTouchTs < 900 ||
+          this.hud?.touchEnabled
+        ) {
+          return;
+        }
         this.sound?.unlock();
         if (!this.pointerLocked) {
           const clamped = clampCursorToCanvas(e.clientX, e.clientY);
@@ -329,6 +352,11 @@ export class StrikeOpsEngine {
       this.keys.clear();
       this.mouse.down = false;
       this.interactHeld = false;
+      this.touch.moveX = 0;
+      this.touch.moveY = 0;
+      this.touch.aimX = 0;
+      this.touch.aimY = 0;
+      this.touch.aiming = false;
     });
   }
 
@@ -403,7 +431,7 @@ export class StrikeOpsEngine {
   }
 
   _requestCursorLock() {
-    if (!this.canvas || this.pointerLocked || this.touch.active) return;
+    if (!this.canvas || this.pointerLocked || this.touch.active || this.hud?.touchEnabled) return;
     if (typeof this.canvas.requestPointerLock === 'function') {
       try {
         const res = this.canvas.requestPointerLock();
@@ -432,6 +460,12 @@ export class StrikeOpsEngine {
     this.mouse.down = false;
     this.interactHeld = false;
     this.keys.clear();
+    this.touch.moveX = 0;
+    this.touch.moveY = 0;
+    this.touch.aimX = 0;
+    this.touch.aimY = 0;
+    this.touch.aiming = false;
+    this.hud?.resetTouchControls?.();
     this.hud?.closeBuyMenu();
     this.hud?.setActionPrompt(false, '', 0);
     this.hud?.showHUD(false);
@@ -698,17 +732,18 @@ export class StrikeOpsEngine {
 
   // Mobile Touch API
   setTouchInput({ moveX = 0, moveY = 0, aimX = 0, aimY = 0, aiming = false, autoFire = false } = {}) {
-    this.touch.moveX = moveX;
-    this.touch.moveY = moveY;
-    this.touch.aimX = aimX;
-    this.touch.aimY = aimY;
+    this.touch.moveX = Number.isFinite(moveX) ? Math.max(-1, Math.min(1, moveX)) : 0;
+    this.touch.moveY = Number.isFinite(moveY) ? Math.max(-1, Math.min(1, moveY)) : 0;
+    this.touch.aimX = Number.isFinite(aimX) ? Math.max(-1, Math.min(1, aimX)) : 0;
+    this.touch.aimY = Number.isFinite(aimY) ? Math.max(-1, Math.min(1, aimY)) : 0;
     this.touch.aiming = Boolean(aiming);
     this.touch.autoFire = Boolean(autoFire);
     if (
-      Math.abs(moveX) > 0.05 ||
-      Math.abs(moveY) > 0.05 ||
-      aiming
+      Math.abs(this.touch.moveX) > 0.04 ||
+      Math.abs(this.touch.moveY) > 0.04 ||
+      this.touch.aiming
     ) {
+      this._lastTouchTs = performance.now();
       this.touch.active = true;
       this.sound?.unlock();
     }

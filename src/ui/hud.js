@@ -103,6 +103,7 @@ export class HUDController {
     this.engine = null;
     this.touchBound = false;
     this.touchEnabled = false;
+    this._stickResetters = [];
     this.bannerTimer = null;
     this.lastAliveCT = -1;
     this.lastAliveT = -1;
@@ -151,6 +152,7 @@ export class HUDController {
     if (!this.hudEl) return;
     this.hudEl.classList.toggle('hidden', !visible);
     if (!visible) {
+      this.resetTouchControls();
       this.closeBuyMenu();
       this.setActionPrompt(false);
       if (this.bannerTimer) {
@@ -450,6 +452,7 @@ export class HUDController {
 
   openBuyMenu(playerState, onBuyWeapon, onBuyUtility, onSelectPreset, onRunAutoBuy) {
     if (!this.buyOverlayEl) return;
+    this.resetTouchControls();
     this.buyOverlayEl.classList.remove('hidden');
 
     const defaultNote = playerState?.canBuy
@@ -794,8 +797,16 @@ export class HUDController {
     if (this.touchBound) return;
     this.touchBound = true;
 
-    const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    const isTouchDevice =
+      'ontouchstart' in window ||
+      navigator.maxTouchPoints > 0 ||
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches);
     this._setTouchEnabled(isTouchDevice);
+
+    // Sync initial touch autoFire state with engine
+    if (isTouchDevice) {
+      this._emitTouchInput();
+    }
 
     // Toggle mobile touch controls on/off (lets desktop players test mobile controls)
     this.btnTouchToggle?.addEventListener('click', () => {
@@ -899,23 +910,46 @@ export class HUDController {
 
       this.touchInteractBtn.addEventListener('pointerup', releaseInteract);
       this.touchInteractBtn.addEventListener('pointercancel', releaseInteract);
+      this.touchInteractBtn.addEventListener('lostpointercapture', releaseInteract);
+      window.addEventListener('pointerup', releaseInteract);
+      window.addEventListener('pointercancel', releaseInteract);
+      this._stickResetters.push(() => {
+        interactPointerId = null;
+        this.touchInteractBtn.classList.remove('pressed');
+        this.engine?.setInteractHeld(false);
+      });
     }
+
+    // Safety reset whenever app loses focus, rotates, or tab is hidden
+    window.addEventListener('blur', () => this.resetTouchControls());
+    window.addEventListener('orientationchange', () => this.resetTouchControls());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.resetTouchControls();
+    });
+  }
+
+  resetTouchControls() {
+    for (const reset of this._stickResetters) {
+      reset();
+    }
+    this.touchState.moveX = 0;
+    this.touchState.moveY = 0;
+    this.touchState.aimX = 0;
+    this.touchState.aimY = 0;
+    this.touchState.aiming = false;
+    if (this.knobMoveEl) this.knobMoveEl.style.transform = 'translate3d(0px, 0px, 0)';
+    if (this.knobAimEl) this.knobAimEl.style.transform = 'translate3d(0px, 0px, 0)';
+    this._emitTouchInput();
   }
 
   _setTouchEnabled(enabled) {
     this.touchEnabled = Boolean(enabled);
     this.touchControlsEl?.classList.toggle('hidden', !this.touchEnabled);
     this.btnTouchToggle?.classList.toggle('active', this.touchEnabled);
+    document.body.classList.toggle('touch-mode', this.touchEnabled);
 
     if (!this.touchEnabled) {
-      this.touchState.moveX = 0;
-      this.touchState.moveY = 0;
-      this.touchState.aimX = 0;
-      this.touchState.aimY = 0;
-      this.touchState.aiming = false;
-      if (this.knobMoveEl) this.knobMoveEl.style.transform = 'translate(0px, 0px)';
-      if (this.knobAimEl) this.knobAimEl.style.transform = 'translate(0px, 0px)';
-      this._emitTouchInput();
+      this.resetTouchControls();
     }
   }
 
@@ -935,48 +969,103 @@ export class HUDController {
 
     const baseEl = zoneEl.querySelector('.joystick-base') || zoneEl;
     let activePointerId = null;
+    let originX = 0;
+    let originY = 0;
+    let maxRadius = 44;
 
-    const updateFromEvent = (e) => {
-      const rect = baseEl.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const maxRadius = Math.max(24, rect.width * 0.42);
-
-      let dx = e.clientX - cx;
-      let dy = e.clientY - cy;
-      const dist = Math.hypot(dx, dy);
-
-      if (dist > maxRadius) {
-        dx = (dx / dist) * maxRadius;
-        dy = (dy / dist) * maxRadius;
-      }
-
-      knobEl.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
-      onUpdate(dx / maxRadius, dy / maxRadius, true);
-    };
-
-    const resetStick = (e) => {
-      if (activePointerId === null || e.pointerId !== activePointerId) return;
+    const forceReset = () => {
       activePointerId = null;
-      knobEl.style.transform = 'translate(0px, 0px)';
+      zoneEl.classList.remove('active');
+      baseEl.style.transform = 'translate3d(0px, 0px, 0)';
+      knobEl.style.transform = 'translate3d(0px, 0px, 0)';
       onUpdate(0, 0, false);
     };
 
+    const updateFromCoords = (clientX, clientY) => {
+      const rawDx = clientX - originX;
+      const rawDy = clientY - originY;
+      const rawDist = Math.hypot(rawDx, rawDy);
+      const deadzone = 6;
+
+      if (rawDist <= deadzone) {
+        knobEl.style.transform = 'translate3d(0px, 0px, 0)';
+        onUpdate(0, 0, true);
+        return;
+      }
+
+      const clampedDist = Math.min(rawDist, maxRadius);
+      const dirX = rawDx / rawDist;
+      const dirY = rawDy / rawDist;
+      const visDx = dirX * clampedDist;
+      const visDy = dirY * clampedDist;
+
+      // Smoothly remap magnitude from [deadzone..maxRadius] -> [0..1]
+      const normMag = Math.min(1, (clampedDist - deadzone) / Math.max(1, maxRadius - deadzone));
+
+      knobEl.style.transform = `translate3d(${visDx.toFixed(1)}px, ${visDy.toFixed(1)}px, 0)`;
+      onUpdate(dirX * normMag, dirY * normMag, true);
+    };
+
+    const resetStick = (e) => {
+      if (activePointerId === null) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== activePointerId) return;
+      forceReset();
+    };
+
+    // Guard native touch scrolling / pull-to-refresh on Android Chrome / Samsung Internet
+    const preventNativeTouch = (e) => {
+      if (e.cancelable) e.preventDefault();
+    };
+    zoneEl.addEventListener('touchstart', preventNativeTouch, { passive: false });
+    zoneEl.addEventListener('touchmove', preventNativeTouch, { passive: false });
+
     zoneEl.addEventListener('pointerdown', (e) => {
       if (activePointerId !== null) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
+      e.stopPropagation();
+
       activePointerId = e.pointerId;
-      zoneEl.setPointerCapture?.(e.pointerId);
-      updateFromEvent(e);
+      zoneEl.classList.add('active');
+      try {
+        zoneEl.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore if capture is unsupported or rejected
+      }
+
+      // Floating-origin neutral center: wherever thumb lands = (0, 0), clamped inside zone
+      const zoneRect = zoneEl.getBoundingClientRect();
+      const baseWidth = baseEl.offsetWidth || 104;
+      const baseHeight = baseEl.offsetHeight || 104;
+      maxRadius = Math.max(28, baseWidth * 0.44);
+
+      const zoneCx = zoneRect.left + zoneRect.width / 2;
+      const zoneCy = zoneRect.top + zoneRect.height / 2;
+      const maxShiftX = Math.max(0, (zoneRect.width - baseWidth) * 0.5 + 14);
+      const maxShiftY = Math.max(0, (zoneRect.height - baseHeight) * 0.5 + 14);
+      const shiftX = Math.max(-maxShiftX, Math.min(maxShiftX, e.clientX - zoneCx));
+      const shiftY = Math.max(-maxShiftY, Math.min(maxShiftY, e.clientY - zoneCy));
+
+      baseEl.style.transform = `translate3d(${shiftX.toFixed(1)}px, ${shiftY.toFixed(1)}px, 0)`;
+      originX = e.clientX;
+      originY = e.clientY;
+
+      knobEl.style.transform = 'translate3d(0px, 0px, 0)';
+      onUpdate(0, 0, true);
     });
 
     zoneEl.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== activePointerId) return;
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
       e.preventDefault();
-      updateFromEvent(e);
+      updateFromCoords(e.clientX, e.clientY);
     });
 
     zoneEl.addEventListener('pointerup', resetStick);
     zoneEl.addEventListener('pointercancel', resetStick);
+    zoneEl.addEventListener('lostpointercapture', resetStick);
+    window.addEventListener('pointerup', resetStick);
+    window.addEventListener('pointercancel', resetStick);
+
+    this._stickResetters.push(forceReset);
   }
 }

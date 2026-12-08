@@ -1,0 +1,982 @@
+import { WEAPONS, UTILITY_ITEMS, AUTO_BUY_PRESETS } from '../config/weapons.js';
+import { AGENT_ROLES } from '../config/agents.js';
+
+function formatTimer(seconds) {
+  const clamped = Math.max(0, Math.ceil(Number(seconds) || 0));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export class HUDController {
+  constructor() {
+    this.hudEl = document.getElementById('hud');
+
+    // Scoreboard
+    this.scoreCTEl = document.getElementById('score-ct');
+    this.scoreTEl = document.getElementById('score-t');
+    this.aliveCTEl = document.getElementById('alive-ct');
+    this.aliveTEl = document.getElementById('alive-t');
+    this.timerEl = document.getElementById('round-timer');
+    this.phaseEl = document.getElementById('round-phase');
+
+    // Top-right quick actions & killfeed
+    this.btnAutoAimHud = document.getElementById('btn-autoaim-hud');
+    this.btnAutoBuyHud = document.getElementById('btn-autobuy-hud');
+    this.btnBuyHud = document.getElementById('btn-buy-hud');
+    this.btnTouchToggle = document.getElementById('btn-touch-toggle');
+    this.killfeedEl = document.getElementById('killfeed');
+
+    // Squad strategy radio buttons
+    this.stratBtns = Array.from(document.querySelectorAll('#squad-strat-bar .strat-btn'));
+
+    // Valorant Agent Ability Dock
+    this.hudAgentBadgeEl = document.getElementById('hud-agent-badge');
+    this.btnSkillQ = document.getElementById('btn-skill-q');
+    this.btnSkillSpace = document.getElementById('btn-skill-space');
+    this.skillQIconEl = document.getElementById('skill-q-icon');
+    this.skillQNameEl = document.getElementById('skill-q-name');
+    this.skillQPipsEl = document.getElementById('skill-q-pips');
+    this.skillQCdEl = document.getElementById('skill-q-cd');
+    this.skillSpaceIconEl = document.getElementById('skill-space-icon');
+    this.skillSpaceNameEl = document.getElementById('skill-space-name');
+    this.skillSpacePipsEl = document.getElementById('skill-space-pips');
+    this.skillSpaceCdEl = document.getElementById('skill-space-cd');
+
+    // Center banner & action prompt
+    this.bannerEl = document.getElementById('center-banner');
+    this.bannerTitleEl = document.getElementById('banner-title');
+    this.bannerSubEl = document.getElementById('banner-sub');
+    this.actionPromptEl = document.getElementById('action-prompt');
+    this.actionPromptTextEl = document.getElementById('action-prompt-text');
+    this.actionProgressBarEl = document.getElementById('action-progress-bar');
+
+    // Vitals & cash
+    this.cashEl = document.getElementById('hud-cash');
+    this.bombBadgeEl = document.getElementById('hud-bomb-badge');
+    this.hpBarEl = document.getElementById('hp-bar');
+    this.hpNumEl = document.getElementById('hud-hp');
+    this.armorBarEl = document.getElementById('armor-bar');
+    this.armorNumEl = document.getElementById('hud-armor');
+
+    // Weapons & ammo
+    this.slotBtns = Array.from(document.querySelectorAll('.slot-btn'));
+    this.slotPrimaryEl = document.getElementById('slot-primary');
+    this.slotSecondaryEl = document.getElementById('slot-secondary');
+    this.slotGrenadeEl = document.getElementById('slot-grenade');
+    this.weaponNameEl = document.getElementById('hud-weapon-name');
+    this.ammoMagEl = document.getElementById('hud-ammo-mag');
+    this.ammoReserveEl = document.getElementById('hud-ammo-reserve');
+
+    // Touch controls
+    this.touchControlsEl = document.getElementById('touch-controls');
+    this.stickMoveEl = document.getElementById('stick-move');
+    this.knobMoveEl = document.getElementById('knob-move');
+    this.stickAimEl = document.getElementById('stick-aim');
+    this.knobAimEl = document.getElementById('knob-aim');
+    this.touchAutoFireBtn = document.getElementById('touch-autofire');
+    this.touchReloadBtn = document.getElementById('touch-reload');
+    this.touchGrenadeBtn = document.getElementById('touch-grenade');
+    this.touchInteractBtn = document.getElementById('touch-interact');
+
+    // Buy modal
+    this.buyOverlayEl = document.getElementById('buy-overlay');
+    this.buyPresetBarEl = document.getElementById('buy-preset-bar');
+    this.buyGridEl = document.getElementById('buy-grid');
+    this.buyCashEl = document.getElementById('buy-cash');
+    this.buyStatusNoteEl = document.getElementById('buy-status-note');
+    this.btnCloseBuy = document.getElementById('btn-close-buy');
+
+    // Match summary modal
+    this.matchEndOverlayEl = document.getElementById('match-end-overlay');
+    this.summaryResultEl = document.getElementById('summary-result');
+    this.summaryScoreEl = document.getElementById('summary-score');
+    this.sumKillsEl = document.getElementById('sum-kills');
+    this.sumDeathsEl = document.getElementById('sum-deaths');
+    this.sumCoinsEl = document.getElementById('sum-coins');
+    this.summaryAdRowEl = document.getElementById('summary-ad-row');
+    this.btnDoubleCoins = document.getElementById('btn-double-coins');
+    this.btnRematch = document.getElementById('btn-rematch');
+    this.btnReturnMenu = document.getElementById('btn-return-menu');
+
+    // Internal state
+    this.engine = null;
+    this.touchBound = false;
+    this.touchEnabled = false;
+    this.bannerTimer = null;
+    this.lastAliveCT = -1;
+    this.lastAliveT = -1;
+
+    this.touchState = {
+      moveX: 0,
+      moveY: 0,
+      aimX: 0,
+      aimY: 0,
+      aiming: false,
+      autoFire: true
+    };
+
+    // Pre-create 3 alive indicator dots per team
+    this.ctDots = this._initAliveDots(this.aliveCTEl, 3);
+    this.tDots = this._initAliveDots(this.aliveTEl, 3);
+
+    // Close buy menu handlers
+    this.btnCloseBuy?.addEventListener('click', () => this.closeBuyMenu());
+    this.buyOverlayEl?.addEventListener('click', (e) => {
+      if (e.target === this.buyOverlayEl) this.closeBuyMenu();
+    });
+  }
+
+  _initAliveDots(container, count) {
+    if (!container) return [];
+    container.innerHTML = '';
+    const dots = [];
+    for (let i = 0; i < count; i++) {
+      const dot = document.createElement('span');
+      dot.className = 'alive-dot alive';
+      container.appendChild(dot);
+      dots.push(dot);
+    }
+    return dots;
+  }
+
+  _renderAliveDots(dots, aliveCount) {
+    const count = Math.max(0, Math.min(dots.length, Number(aliveCount) || 0));
+    for (let i = 0; i < dots.length; i++) {
+      dots[i].classList.toggle('alive', i < count);
+    }
+  }
+
+  showHUD(visible) {
+    if (!this.hudEl) return;
+    this.hudEl.classList.toggle('hidden', !visible);
+    if (!visible) {
+      this.closeBuyMenu();
+      this.setActionPrompt(false);
+      if (this.bannerTimer) {
+        clearTimeout(this.bannerTimer);
+        this.bannerTimer = null;
+      }
+      this.bannerEl?.classList.add('hidden');
+      if (this.killfeedEl) this.killfeedEl.innerHTML = '';
+    }
+  }
+
+  updateHUD(snapshot = {}) {
+    // Scoreboard
+    if (this.scoreCTEl && snapshot.scoreCT !== undefined) {
+      this.scoreCTEl.textContent = String(snapshot.scoreCT);
+    }
+    if (this.scoreTEl && snapshot.scoreT !== undefined) {
+      this.scoreTEl.textContent = String(snapshot.scoreT);
+    }
+
+    if (snapshot.aliveCT !== undefined && snapshot.aliveCT !== this.lastAliveCT) {
+      this.lastAliveCT = snapshot.aliveCT;
+      this._renderAliveDots(this.ctDots, snapshot.aliveCT);
+    }
+    if (snapshot.aliveT !== undefined && snapshot.aliveT !== this.lastAliveT) {
+      this.lastAliveT = snapshot.aliveT;
+      this._renderAliveDots(this.tDots, snapshot.aliveT);
+    }
+
+    // Timer & Phase
+    const rawTime = snapshot.timeLeft ?? snapshot.roundTime ?? snapshot.timer;
+    if (this.timerEl) {
+      if (typeof snapshot.timerText === 'string') {
+        this.timerEl.textContent = snapshot.timerText;
+      } else if (typeof rawTime === 'string') {
+        this.timerEl.textContent = rawTime;
+      } else if (typeof rawTime === 'number') {
+        this.timerEl.textContent = formatTimer(rawTime);
+      }
+      const isUrgent =
+        Boolean(snapshot.bombPlanted) ||
+        (typeof rawTime === 'number' && rawTime <= 10 && rawTime > 0);
+      this.timerEl.classList.toggle('urgent', isUrgent);
+    }
+
+    if (this.phaseEl) {
+      const phaseLabel = String(snapshot.phaseText ?? snapshot.phase ?? 'LIVE').toUpperCase();
+      this.phaseEl.textContent = phaseLabel;
+      const isPlanted = Boolean(snapshot.bombPlanted) || phaseLabel.includes('PLANT');
+      const isBuy = phaseLabel.includes('BUY') || phaseLabel.includes('FREEZE');
+      this.phaseEl.classList.toggle('planted', isPlanted);
+      this.phaseEl.classList.toggle('buy', !isPlanted && isBuy);
+    }
+
+    // Buy & Auto-Buy chip highlights
+    if (this.btnBuyHud && snapshot.canBuy !== undefined) {
+      this.btnBuyHud.classList.toggle('available', Boolean(snapshot.canBuy));
+    }
+    if (this.btnAutoBuyHud) {
+      const preset = AUTO_BUY_PRESETS.find((p) => p.id === snapshot.autoBuyPreset);
+      const label = preset && preset.id !== 'off' ? `AUTO:${preset.shortLabel}` : 'AUTO:OFF';
+      this.btnAutoBuyHud.textContent = label;
+      this.btnAutoBuyHud.classList.toggle(
+        'available',
+        Boolean(snapshot.canBuy) && Boolean(preset && preset.id !== 'off')
+      );
+    }
+
+    // Active Squad Strategy highlight
+    if (snapshot.allyStrategy && this.stratBtns.length > 0) {
+      for (const btn of this.stratBtns) {
+        btn.classList.toggle('active', btn.dataset.strat === snapshot.allyStrategy);
+      }
+    }
+
+    // Auto-Aim chip state
+    if (this.btnAutoAimHud && snapshot.autoAimEnabled !== undefined) {
+      const on = Boolean(snapshot.autoAimEnabled);
+      this.btnAutoAimHud.textContent = on ? 'AIM:AUTO' : 'AIM:MAN';
+      this.btnAutoAimHud.classList.toggle('active', on);
+    }
+
+    // Valorant Agent Ability Dock update
+    if (snapshot.agentRole && snapshot.skills) {
+      const roleDef = AGENT_ROLES[snapshot.agentRole] || AGENT_ROLES.duelist;
+      if (this.hudAgentBadgeEl) {
+        this.hudAgentBadgeEl.textContent = `${roleDef.codename} • ${roleDef.role}`;
+        this.hudAgentBadgeEl.style.color = roleDef.colorCss;
+        this.hudAgentBadgeEl.style.borderColor = roleDef.colorCss;
+      }
+
+      const updateSlot = (btnEl, iconEl, nameEl, pipsEl, cdEl, skillDef, skillState, isBuffActive) => {
+        if (!btnEl || !skillDef || !skillState) return;
+        if (iconEl) {
+          const wantSrc = `./assets/pixel/skill-${skillDef.id}.png`;
+          if (iconEl.dataset.skillId !== skillDef.id) {
+            iconEl.dataset.skillId = skillDef.id;
+            iconEl.src = wantSrc;
+          }
+        }
+        if (nameEl) nameEl.textContent = skillDef.short;
+        if (pipsEl) {
+          let html = '';
+          for (let i = 0; i < skillState.maxCharges; i++) {
+            html += `<i class="pip${i < skillState.charges ? ' filled' : ''}" style="${i < skillState.charges ? `background:${roleDef.colorCss}` : ''}"></i>`;
+          }
+          pipsEl.innerHTML = html;
+        }
+        const onCd = skillState.cooldown > 0.05;
+        const empty = skillState.charges <= 0;
+        if (cdEl) {
+          cdEl.textContent = onCd ? `${Math.ceil(skillState.cooldown)}s` : '';
+          cdEl.classList.toggle('hidden', !onCd);
+        }
+        btnEl.classList.toggle('depleted', empty || onCd);
+        btnEl.classList.toggle('buff-active', Boolean(isBuffActive));
+        btnEl.style.setProperty('--role-accent', roleDef.colorCss);
+      };
+
+      updateSlot(
+        this.btnSkillQ,
+        this.skillQIconEl,
+        this.skillQNameEl,
+        this.skillQPipsEl,
+        this.skillQCdEl,
+        roleDef.skills.q,
+        snapshot.skills.q,
+        false
+      );
+      updateSlot(
+        this.btnSkillSpace,
+        this.skillSpaceIconEl,
+        this.skillSpaceNameEl,
+        this.skillSpacePipsEl,
+        this.skillSpaceCdEl,
+        roleDef.skills.space,
+        snapshot.skills.space,
+        snapshot.stimActive
+      );
+    }
+
+    // Cash & Bomb carrier badge
+    if (this.cashEl && snapshot.cash !== undefined) {
+      this.cashEl.textContent = `$${Math.max(0, Math.floor(snapshot.cash))}`;
+    }
+    if (this.bombBadgeEl) {
+      const hasBomb = Boolean(snapshot.hasBomb ?? snapshot.carryingBomb);
+      this.bombBadgeEl.classList.toggle('hidden', !hasBomb);
+    }
+
+    // HP & Armor
+    if (snapshot.hp !== undefined) {
+      const hp = Math.max(0, Math.min(100, Math.round(snapshot.hp)));
+      if (this.hpNumEl) this.hpNumEl.textContent = String(hp);
+      if (this.hpBarEl) {
+        this.hpBarEl.style.width = `${hp}%`;
+        this.hpBarEl.classList.toggle('low', hp <= 30);
+      }
+    }
+
+    if (snapshot.armor !== undefined) {
+      const armor = Math.max(0, Math.min(100, Math.round(snapshot.armor)));
+      if (this.armorNumEl) this.armorNumEl.textContent = String(armor);
+      if (this.armorBarEl) {
+        this.armorBarEl.style.width = `${armor}%`;
+      }
+    }
+
+    // Weapon slots
+    const primaryWeapon = snapshot.primaryId ? WEAPONS[snapshot.primaryId] : null;
+    const secondaryWeapon = snapshot.secondaryId ? WEAPONS[snapshot.secondaryId] : WEAPONS.pistol;
+
+    if (this.slotPrimaryEl) {
+      this.slotPrimaryEl.textContent = snapshot.primaryName ?? primaryWeapon?.name ?? 'NONE';
+    }
+    if (this.slotSecondaryEl) {
+      this.slotSecondaryEl.textContent = snapshot.secondaryName ?? secondaryWeapon?.name ?? 'K-9 SILENCED';
+    }
+    if (this.slotGrenadeEl && snapshot.grenadeCount !== undefined) {
+      this.slotGrenadeEl.textContent = `FRAG x${Math.max(0, snapshot.grenadeCount)}`;
+    }
+
+    const activeSlot = snapshot.activeSlot;
+    if (activeSlot) {
+      for (const btn of this.slotBtns) {
+        btn.classList.toggle('active', btn.dataset.slot === activeSlot);
+      }
+    }
+
+    // Active weapon name & ammo readout
+    if (this.weaponNameEl) {
+      const isReloading = Boolean(snapshot.reloading);
+      const fallbackName =
+        activeSlot === 'grenade'
+          ? 'HE FRAG'
+          : activeSlot === 'primary'
+            ? primaryWeapon?.name || 'NONE'
+            : secondaryWeapon?.name || 'K-9 SILENCED';
+      this.weaponNameEl.textContent = isReloading
+        ? 'RELOADING...'
+        : String(snapshot.weaponName ?? fallbackName);
+      this.weaponNameEl.classList.toggle('reloading', isReloading);
+    }
+
+    const mag = snapshot.ammoMag ?? snapshot.mag ?? snapshot.ammo;
+    const reserve = snapshot.ammoReserve ?? snapshot.reserve;
+    if (this.ammoMagEl && mag !== undefined) {
+      this.ammoMagEl.textContent = String(mag);
+      const isLow = typeof mag === 'number' && mag <= 3 && activeSlot !== 'grenade';
+      this.ammoMagEl.classList.toggle('low', isLow);
+    }
+    if (this.ammoReserveEl && reserve !== undefined) {
+      this.ammoReserveEl.textContent = String(reserve);
+    }
+  }
+
+  showBanner(title, sub = '', durationMs = 2400) {
+    if (!this.bannerEl) return;
+    if (this.bannerTimer) {
+      clearTimeout(this.bannerTimer);
+      this.bannerTimer = null;
+    }
+
+    if (this.bannerTitleEl) this.bannerTitleEl.textContent = title || '';
+    if (this.bannerSubEl) this.bannerSubEl.textContent = sub || '';
+
+    // Restart pop animation cleanly
+    this.bannerEl.classList.remove('hidden');
+    this.bannerEl.style.animation = 'none';
+    // Force reflow
+    void this.bannerEl.offsetWidth;
+    this.bannerEl.style.animation = '';
+
+    if (durationMs > 0) {
+      this.bannerTimer = setTimeout(() => {
+        this.bannerEl?.classList.add('hidden');
+        this.bannerTimer = null;
+      }, durationMs);
+    }
+  }
+
+  setActionPrompt(visible, text = '', progress01 = 0) {
+    if (!this.actionPromptEl) return;
+    this.actionPromptEl.classList.toggle('hidden', !visible);
+    if (!visible) return;
+
+    if (this.actionPromptTextEl && text) {
+      this.actionPromptTextEl.textContent = text;
+    }
+    if (this.actionProgressBarEl) {
+      const pct = Math.max(0, Math.min(1, Number(progress01) || 0)) * 100;
+      this.actionProgressBarEl.style.width = `${pct}%`;
+    }
+  }
+
+  pushKillFeed({ killerName, killerTeam, victimName, victimTeam, weaponName }) {
+    if (!this.killfeedEl) return;
+
+    const entry = document.createElement('div');
+    const killerClass = killerTeam === 'CT' ? 'ct' : 't';
+    const victimClass = victimTeam === 'CT' ? 'ct' : 't';
+    entry.className = `kill-entry ${killerClass}-kill`;
+
+    const killerSpan = document.createElement('span');
+    killerSpan.className = `kf-name ${killerClass}`;
+    killerSpan.textContent = killerName || 'OPERATOR';
+
+    const weaponSpan = document.createElement('span');
+    weaponSpan.className = 'kf-weapon';
+    weaponSpan.textContent = `[${weaponName || 'FIREARM'}]`;
+
+    const victimSpan = document.createElement('span');
+    victimSpan.className = `kf-name ${victimClass}`;
+    victimSpan.textContent = victimName || 'HOSTILE';
+
+    entry.append(killerSpan, weaponSpan, victimSpan);
+    this.killfeedEl.appendChild(entry);
+
+    // Keep max 5 entries visible
+    while (this.killfeedEl.children.length > 5) {
+      this.killfeedEl.firstElementChild?.remove();
+    }
+
+    setTimeout(() => {
+      entry.classList.add('fading');
+      setTimeout(() => entry.remove(), 340);
+    }, 5000);
+  }
+
+  isBuyMenuOpen() {
+    return Boolean(this.buyOverlayEl && !this.buyOverlayEl.classList.contains('hidden'));
+  }
+
+  closeBuyMenu() {
+    this.buyOverlayEl?.classList.add('hidden');
+  }
+
+  openBuyMenu(playerState, onBuyWeapon, onBuyUtility, onSelectPreset, onRunAutoBuy) {
+    if (!this.buyOverlayEl) return;
+    this.buyOverlayEl.classList.remove('hidden');
+
+    const defaultNote = playerState?.canBuy
+      ? 'Purchase gear before leaving spawn or select an Auto-Buy Preset'
+      : 'Buy zone unavailable — return to spawn or wait for next round';
+
+    this._renderBuyMenu(
+      { ...playerState },
+      onBuyWeapon,
+      onBuyUtility,
+      onSelectPreset,
+      onRunAutoBuy,
+      defaultNote,
+      playerState?.canBuy ? '' : 'err'
+    );
+  }
+
+  _renderBuyMenu(
+    state,
+    onBuyWeapon,
+    onBuyUtility,
+    onSelectPreset,
+    onRunAutoBuy,
+    statusMessage = '',
+    statusTone = ''
+  ) {
+    if (!this.buyGridEl) return;
+
+    const cash = Math.max(0, Math.floor(state.cash ?? 0));
+    const canBuy = Boolean(state.canBuy) && state.alive !== false;
+
+    if (this.buyCashEl) {
+      this.buyCashEl.textContent = `$${cash}`;
+    }
+
+    if (this.buyStatusNoteEl) {
+      this.buyStatusNoteEl.textContent = statusMessage;
+      this.buyStatusNoteEl.classList.remove('ok', 'err');
+      if (statusTone) this.buyStatusNoteEl.classList.add(statusTone);
+    }
+
+    const refreshState = (res, fallbackPatch) => {
+      if (this.engine && typeof this.engine.getPlayerState === 'function') {
+        return this.engine.getPlayerState();
+      }
+      if (res && res.state) return res.state;
+      return { ...state, ...fallbackPatch };
+    };
+
+    // Render Auto-Buy Preset Bar
+    if (this.buyPresetBarEl) {
+      this.buyPresetBarEl.innerHTML = '';
+
+      const head = document.createElement('div');
+      head.className = 'preset-bar-head';
+      head.innerHTML = `
+        <div>
+          <strong>AUTO-BUY PRESET</strong>
+          <small>Automatically equips your preset at the start of every round</small>
+        </div>
+      `;
+
+      const runBtn = document.createElement('button');
+      runBtn.type = 'button';
+      runBtn.className = 'preset-run-btn';
+      const activePresetId = state.autoBuyPreset || 'off';
+      runBtn.disabled = !canBuy || activePresetId === 'off';
+      runBtn.textContent = activePresetId === 'off' ? 'SELECT PRESET' : 'RUN PRESET NOW [F]';
+      runBtn.addEventListener('click', () => {
+        const res = onRunAutoBuy ? onRunAutoBuy() : { ok: false, message: 'Unavailable' };
+        const nextState = refreshState(res, {});
+        this._renderBuyMenu(
+          nextState,
+          onBuyWeapon,
+          onBuyUtility,
+          onSelectPreset,
+          onRunAutoBuy,
+          res?.message || 'Auto-buy executed',
+          res?.ok ? 'ok' : ''
+        );
+      });
+      head.appendChild(runBtn);
+      this.buyPresetBarEl.appendChild(head);
+
+      const chipRow = document.createElement('div');
+      chipRow.className = 'preset-chip-row';
+      for (const preset of AUTO_BUY_PRESETS) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = `preset-chip${activePresetId === preset.id ? ' active' : ''}`;
+        chip.title = preset.desc;
+        chip.innerHTML = `<strong>${preset.name}</strong><span>${preset.shortLabel}</span>`;
+        chip.addEventListener('click', () => {
+          const nextState = onSelectPreset
+            ? onSelectPreset(preset.id)
+            : { ...state, autoBuyPreset: preset.id };
+          this._renderBuyMenu(
+            nextState,
+            onBuyWeapon,
+            onBuyUtility,
+            onSelectPreset,
+            onRunAutoBuy,
+            `Auto-Buy set to ${preset.name}: ${preset.desc}`,
+            'ok'
+          );
+        });
+        chipRow.appendChild(chip);
+      }
+      this.buyPresetBarEl.appendChild(chipRow);
+    }
+
+    this.buyGridEl.innerHTML = '';
+
+    // Weapons
+    for (const weapon of Object.values(WEAPONS)) {
+      const isOwned =
+        (weapon.slot === 'primary' && state.primaryId === weapon.id) ||
+        (weapon.slot === 'secondary' && (state.secondaryId === weapon.id || weapon.price === 0));
+      const canAfford = cash >= weapon.price;
+      const disabled = isOwned || !canBuy || !canAfford;
+
+      const card = document.createElement('div');
+      card.className = `buy-item${isOwned ? ' owned' : ''}`;
+
+      const dmgText = weapon.pellets > 1 ? `DMG ${weapon.damage}x${weapon.pellets}` : `DMG ${weapon.damage}`;
+      const rpm = Math.round(60 / weapon.fireRate);
+      const priceText = weapon.price === 0 ? 'FREE' : `$${weapon.price}`;
+
+      card.innerHTML = `
+        <div>
+          <div class="buy-item-head">
+            <div>
+              <div class="buy-item-cat">${weapon.category}</div>
+              <div class="buy-item-name">${weapon.name}</div>
+            </div>
+            <div class="buy-item-price${!canAfford && !isOwned ? ' unaffordable' : ''}">${priceText}</div>
+          </div>
+          <p class="buy-item-desc">${weapon.desc}</p>
+        </div>
+        <div class="buy-item-stats">
+          <span class="stat-badge">${dmgText}</span>
+          <span class="stat-badge">${rpm} RPM</span>
+          <span class="stat-badge">MAG ${weapon.magSize}</span>
+        </div>
+      `;
+
+      const btn = document.createElement('button');
+      btn.className = `buy-item-btn${isOwned ? ' owned-btn' : ''}`;
+      btn.disabled = disabled;
+      btn.textContent = isOwned
+        ? 'OWNED'
+        : !canBuy
+          ? 'BUY LOCKED'
+          : !canAfford
+            ? 'INSUFFICIENT CASH'
+            : `BUY ${weapon.name}`;
+
+      btn.addEventListener('click', () => {
+        const res = onBuyWeapon ? onBuyWeapon(weapon.id) : { ok: false, message: 'Unavailable' };
+        const ok = Boolean(res?.ok);
+        const nextState = ok
+          ? refreshState(res, {
+              cash: Math.max(0, cash - weapon.price),
+              primaryId: weapon.slot === 'primary' ? weapon.id : state.primaryId,
+              secondaryId: weapon.slot === 'secondary' ? weapon.id : state.secondaryId
+            })
+          : refreshState(res, {});
+
+        this._renderBuyMenu(
+          nextState,
+          onBuyWeapon,
+          onBuyUtility,
+          onSelectPreset,
+          onRunAutoBuy,
+          res?.message || (ok ? `Equipped ${weapon.name}` : 'Cannot purchase item'),
+          ok ? 'ok' : 'err'
+        );
+      });
+
+      card.appendChild(btn);
+      this.buyGridEl.appendChild(card);
+    }
+
+    // Utility & Gear items
+    for (const item of UTILITY_ITEMS) {
+      const isArmorFull = item.id === 'armor' && (state.armor ?? 0) >= 100;
+      const grenadeCount = state.grenadeCount ?? 0;
+      const isMaxGrenade = item.id === 'grenade' && grenadeCount >= 2;
+      const isOwned = isArmorFull || isMaxGrenade;
+      const canAfford = cash >= item.price;
+      const disabled = isOwned || !canBuy || !canAfford;
+
+      const card = document.createElement('div');
+      card.className = `buy-item${isOwned ? ' owned' : ''}`;
+
+      const badgeText =
+        item.id === 'armor'
+          ? `CURRENT ${Math.round(state.armor ?? 0)} / 100`
+          : `CARRIED ${grenadeCount} / 2`;
+
+      card.innerHTML = `
+        <div>
+          <div class="buy-item-head">
+            <div>
+              <div class="buy-item-cat">${item.category}</div>
+              <div class="buy-item-name">${item.name}</div>
+            </div>
+            <div class="buy-item-price${!canAfford && !isOwned ? ' unaffordable' : ''}">$${item.price}</div>
+          </div>
+          <p class="buy-item-desc">${item.desc}</p>
+        </div>
+        <div class="buy-item-stats">
+          <span class="stat-badge">${badgeText}</span>
+        </div>
+      `;
+
+      const btn = document.createElement('button');
+      btn.className = `buy-item-btn${isOwned ? ' owned-btn' : ''}`;
+      btn.disabled = disabled;
+      btn.textContent = isArmorFull
+        ? 'FULL ARMOR'
+        : isMaxGrenade
+          ? 'MAX CARRIED'
+          : !canBuy
+            ? 'BUY LOCKED'
+            : !canAfford
+              ? 'INSUFFICIENT CASH'
+              : `BUY ${item.name}`;
+
+      btn.addEventListener('click', () => {
+        const res = onBuyUtility ? onBuyUtility(item.id) : { ok: false, message: 'Unavailable' };
+        const ok = Boolean(res?.ok);
+        const fallbackPatch =
+          item.id === 'armor'
+            ? { cash: Math.max(0, cash - item.price), armor: 100 }
+            : { cash: Math.max(0, cash - item.price), grenadeCount: grenadeCount + 1 };
+        const nextState = ok ? refreshState(res, fallbackPatch) : refreshState(res, {});
+
+        this._renderBuyMenu(
+          nextState,
+          onBuyWeapon,
+          onBuyUtility,
+          onSelectPreset,
+          onRunAutoBuy,
+          res?.message || (ok ? `Purchased ${item.name}` : 'Cannot purchase item'),
+          ok ? 'ok' : 'err'
+        );
+      });
+
+      card.appendChild(btn);
+      this.buyGridEl.appendChild(card);
+    }
+  }
+
+  showMatchSummary({
+    won,
+    scoreCT,
+    scoreT,
+    kills,
+    deaths,
+    coinsEarned,
+    online,
+    onDoubleCoins,
+    onRematch,
+    onMenu
+  }) {
+    if (!this.matchEndOverlayEl) return;
+
+    this.closeBuyMenu();
+    this.setActionPrompt(false);
+
+    if (this.summaryResultEl) {
+      this.summaryResultEl.textContent = won ? 'VICTORY' : 'DEFEAT';
+      this.summaryResultEl.classList.toggle('victory', Boolean(won));
+      this.summaryResultEl.classList.toggle('defeat', !won);
+    }
+
+    if (this.summaryScoreEl) {
+      this.summaryScoreEl.textContent = `VANGUARD ${scoreCT ?? 0} - ${scoreT ?? 0} PHANTOM`;
+    }
+
+    const baseCoins = Math.max(0, Math.floor(coinsEarned ?? 0));
+    if (this.sumKillsEl) this.sumKillsEl.textContent = String(kills ?? 0);
+    if (this.sumDeathsEl) this.sumDeathsEl.textContent = String(deaths ?? 0);
+    if (this.sumCoinsEl) this.sumCoinsEl.textContent = `+${baseCoins}`;
+
+    // Strictly hide rewarded ad row when offline
+    const showAdBonus = online === true;
+    if (this.summaryAdRowEl) {
+      this.summaryAdRowEl.classList.toggle('hidden', !showAdBonus);
+    }
+
+    let doubled = false;
+    if (this.btnDoubleCoins) {
+      this.btnDoubleCoins.disabled = false;
+      this.btnDoubleCoins.textContent = '2X COINS (AD)';
+      this.btnDoubleCoins.onclick = async () => {
+        if (doubled || !onDoubleCoins) return;
+        doubled = true;
+        this.btnDoubleCoins.disabled = true;
+        this.btnDoubleCoins.textContent = 'LOADING AD...';
+        try {
+          const result = await onDoubleCoins();
+          if (result === false) {
+            doubled = false;
+            this.btnDoubleCoins.disabled = false;
+            this.btnDoubleCoins.textContent = '2X COINS (AD)';
+            return;
+          }
+          if (this.sumCoinsEl) {
+            this.sumCoinsEl.textContent = `+${baseCoins * 2}`;
+          }
+          this.btnDoubleCoins.textContent = '2X CLAIMED!';
+        } catch {
+          doubled = false;
+          this.btnDoubleCoins.disabled = false;
+          this.btnDoubleCoins.textContent = '2X COINS (AD)';
+        }
+      };
+    }
+
+    if (this.btnRematch) {
+      this.btnRematch.onclick = () => {
+        this.matchEndOverlayEl.classList.add('hidden');
+        onRematch?.();
+      };
+    }
+
+    if (this.btnReturnMenu) {
+      this.btnReturnMenu.onclick = () => {
+        this.matchEndOverlayEl.classList.add('hidden');
+        document.getElementById('menu-overlay')?.classList.remove('hidden');
+        onMenu?.();
+      };
+    }
+
+    this.matchEndOverlayEl.classList.remove('hidden');
+  }
+
+  bindTouchControls(engine) {
+    this.engine = engine;
+    if (this.touchBound) return;
+    this.touchBound = true;
+
+    const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    this._setTouchEnabled(isTouchDevice);
+
+    // Toggle mobile touch controls on/off (lets desktop players test mobile controls)
+    this.btnTouchToggle?.addEventListener('click', () => {
+      this._setTouchEnabled(!this.touchEnabled);
+    });
+
+    // HUD Auto-Aim, Auto-Buy & Buy shortcut buttons
+    this.btnAutoAimHud?.addEventListener('click', () => {
+      this.engine?.toggleAutoAim();
+    });
+
+    this.btnAutoBuyHud?.addEventListener('click', () => {
+      this.engine?.applyAutoBuyPreset(true);
+    });
+
+    this.btnBuyHud?.addEventListener('click', () => {
+      this.engine?.toggleBuyMenu();
+    });
+
+    // Valorant Ability Dock clicks (works on both desktop & touch!)
+    this.btnSkillQ?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.engine?.triggerPlayerSkill('q');
+    });
+    this.btnSkillSpace?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.engine?.triggerPlayerSkill('space');
+    });
+
+    // Squad Strategy Radio Buttons
+    for (const btn of this.stratBtns) {
+      btn.addEventListener('click', () => {
+        const strat = btn.dataset.strat;
+        if (strat) this.engine?.setAlliedStrategy(strat);
+      });
+    }
+
+    // HUD Weapon slot buttons
+    for (const btn of this.slotBtns) {
+      btn.addEventListener('click', () => {
+        const slot = btn.dataset.slot;
+        if (slot) this.engine?.switchSlot(slot);
+      });
+    }
+
+    // Virtual joysticks using Pointer Events (works for both touch & mouse testing)
+    this._bindJoystick(this.stickMoveEl, this.knobMoveEl, (nx, ny) => {
+      this.touchState.moveX = nx;
+      this.touchState.moveY = ny;
+      this._emitTouchInput();
+    });
+
+    this._bindJoystick(this.stickAimEl, this.knobAimEl, (nx, ny, active) => {
+      this.touchState.aimX = nx;
+      this.touchState.aimY = ny;
+      this.touchState.aiming = active && Math.hypot(nx, ny) > 0.12;
+      this._emitTouchInput();
+    });
+
+    // Auto-fire toggle (default active)
+    if (this.touchAutoFireBtn) {
+      this.touchAutoFireBtn.classList.toggle('active', this.touchState.autoFire);
+      this.touchAutoFireBtn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.touchState.autoFire = !this.touchState.autoFire;
+        this.touchAutoFireBtn.classList.toggle('active', this.touchState.autoFire);
+        this._emitTouchInput();
+      });
+    }
+
+    // Reload button
+    this.touchReloadBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.engine?.triggerReload();
+    });
+
+    // Grenade button
+    this.touchGrenadeBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.engine?.triggerGrenade();
+    });
+
+    // Interact / Plant / Defuse hold button
+    if (this.touchInteractBtn) {
+      let interactPointerId = null;
+
+      const releaseInteract = (e) => {
+        if (interactPointerId === null || e.pointerId !== interactPointerId) return;
+        interactPointerId = null;
+        this.touchInteractBtn.classList.remove('pressed');
+        this.engine?.setInteractHeld(false);
+      };
+
+      this.touchInteractBtn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        interactPointerId = e.pointerId;
+        this.touchInteractBtn.setPointerCapture?.(e.pointerId);
+        this.touchInteractBtn.classList.add('pressed');
+        this.engine?.setInteractHeld(true);
+      });
+
+      this.touchInteractBtn.addEventListener('pointerup', releaseInteract);
+      this.touchInteractBtn.addEventListener('pointercancel', releaseInteract);
+    }
+  }
+
+  _setTouchEnabled(enabled) {
+    this.touchEnabled = Boolean(enabled);
+    this.touchControlsEl?.classList.toggle('hidden', !this.touchEnabled);
+    this.btnTouchToggle?.classList.toggle('active', this.touchEnabled);
+
+    if (!this.touchEnabled) {
+      this.touchState.moveX = 0;
+      this.touchState.moveY = 0;
+      this.touchState.aimX = 0;
+      this.touchState.aimY = 0;
+      this.touchState.aiming = false;
+      if (this.knobMoveEl) this.knobMoveEl.style.transform = 'translate(0px, 0px)';
+      if (this.knobAimEl) this.knobAimEl.style.transform = 'translate(0px, 0px)';
+      this._emitTouchInput();
+    }
+  }
+
+  _emitTouchInput() {
+    this.engine?.setTouchInput({
+      moveX: this.touchState.moveX,
+      moveY: this.touchState.moveY,
+      aimX: this.touchState.aimX,
+      aimY: this.touchState.aimY,
+      aiming: this.touchState.aiming,
+      autoFire: this.touchState.autoFire
+    });
+  }
+
+  _bindJoystick(zoneEl, knobEl, onUpdate) {
+    if (!zoneEl || !knobEl) return;
+
+    const baseEl = zoneEl.querySelector('.joystick-base') || zoneEl;
+    let activePointerId = null;
+
+    const updateFromEvent = (e) => {
+      const rect = baseEl.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxRadius = Math.max(24, rect.width * 0.42);
+
+      let dx = e.clientX - cx;
+      let dy = e.clientY - cy;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist > maxRadius) {
+        dx = (dx / dist) * maxRadius;
+        dy = (dy / dist) * maxRadius;
+      }
+
+      knobEl.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+      onUpdate(dx / maxRadius, dy / maxRadius, true);
+    };
+
+    const resetStick = (e) => {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      activePointerId = null;
+      knobEl.style.transform = 'translate(0px, 0px)';
+      onUpdate(0, 0, false);
+    };
+
+    zoneEl.addEventListener('pointerdown', (e) => {
+      if (activePointerId !== null) return;
+      e.preventDefault();
+      activePointerId = e.pointerId;
+      zoneEl.setPointerCapture?.(e.pointerId);
+      updateFromEvent(e);
+    });
+
+    zoneEl.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== activePointerId) return;
+      e.preventDefault();
+      updateFromEvent(e);
+    });
+
+    zoneEl.addEventListener('pointerup', resetStick);
+    zoneEl.addEventListener('pointercancel', resetStick);
+  }
+}

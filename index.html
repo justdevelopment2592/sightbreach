@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1117" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>SIGHTBREACH — Offline Tactical Shooter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,700;1,800&display=swap" rel="stylesheet" />
+</head>
+
+<body>
+  <div id="game-root">
+    <canvas id="game-canvas"></canvas>
+    <div id="flash-overlay" class="flash-overlay hidden"></div>
+    <div id="tactical-crosshair" class="tactical-crosshair hidden">
+      <span class="ch-line top"></span>
+      <span class="ch-line bottom"></span>
+      <span class="ch-line left"></span>
+      <span class="ch-line right"></span>
+      <span class="ch-dot"></span>
+    </div>
+
+    <!-- Tactical HUD -->
+    <div id="hud" class="hidden">
+      <!-- Top-Left Minimap & Squad Strategy Radio -->
+      <div class="minimap-stack">
+        <div class="minimap-panel">
+          <canvas id="minimap-canvas" width="168" height="168"></canvas>
+          <div class="minimap-label">FROSTVALE</div>
+        </div>
+        <div id="squad-strat-bar" class="squad-strat-bar" title="Allied AI Strategy Radio Orders">
+          <div class="strat-header">SQUAD STRAT</div>
+          <div class="strat-buttons">
+            <button class="strat-btn" data-strat="PUSH_A"><span>Z</span>A</button>
+            <button class="strat-btn" data-strat="PUSH_B"><span>X</span>B</button>
+            <button class="strat-btn" data-strat="SPLIT_MID"><span>T</span>MID</button>
+            <button class="strat-btn" data-strat="FOLLOW"><span>C</span>FOLLOW</button>
+            <button class="strat-btn" data-strat="HOLD"><span>V</span>HOLD</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Top-Center Scoreboard -->
+      <div class="scoreboard">
+        <div class="team-score ct">
+          <span class="team-tag">VG</span>
+          <span id="score-ct" class="score-num">0</span>
+          <div id="alive-ct" class="alive-dots"></div>
+        </div>
+        <div class="round-center">
+          <div id="round-timer" class="timer">01:30</div>
+          <div id="round-phase" class="phase-tag">LIVE</div>
+        </div>
+        <div class="team-score t">
+          <div id="alive-t" class="alive-dots"></div>
+          <span id="score-t" class="score-num">0</span>
+          <span class="team-tag">PH</span>
+        </div>
+      </div>
+
+      <!-- Top-Right Controls & Killfeed -->
+      <div class="top-right-panel">
+        <div class="hud-quick-actions">
+          <button id="btn-autoaim-hud" class="hud-chip active"
+            title="Toggle Auto-Aim Within Gun Range">AIM:AUTO</button>
+          <button id="btn-autobuy-hud" class="hud-chip" title="Run Auto-Buy Preset (F)">AUTO [F]</button>
+          <button id="btn-buy-hud" class="hud-chip" title="Buy Menu (B)">BUY [B]</button>
+          <button id="btn-touch-toggle" class="hud-chip" title="Toggle Touch Controls">TOUCH</button>
+          <button id="btn-mute" class="hud-chip" title="Mute Audio">SFX</button>
+          <button id="btn-pause" class="hud-chip" title="Main Menu (Esc)">MENU</button>
+        </div>
+        <div id="killfeed" class="killfeed"></div>
+      </div>
+
+      <!-- Center Banners / Bomb Progress / Prompts -->
+      <div id="center-banner" class="center-banner hidden">
+        <div id="banner-title" class="banner-title">ROUND 1</div>
+        <div id="banner-sub" class="banner-sub">ELIMINATE HOSTILES OR PLANT BOMB</div>
+      </div>
+
+      <div id="action-prompt" class="action-prompt hidden">
+        <span id="action-prompt-text">HOLD [E] TO PLANT BOMB</span>
+        <div class="progress-track">
+          <div id="action-progress-bar" class="progress-fill"></div>
+        </div>
+      </div>
+
+      <!-- Bottom-Left Vitals & Cash -->
+      <div class="vitals-panel">
+        <div class="cash-row">
+          <span class="cash-label">CASH</span>
+          <span id="hud-cash" class="cash-val">$800</span>
+          <span id="hud-bomb-badge" class="bomb-badge hidden">CORE</span>
+        </div>
+        <div class="stat-bars">
+          <div class="stat-row">
+            <span class="stat-icon hp-color">HP</span>
+            <div class="bar-bg">
+              <div id="hp-bar" class="bar-fill hp-fill"></div>
+            </div>
+            <span id="hud-hp" class="stat-num">100</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-icon ar-color">AR</span>
+            <div class="bar-bg">
+              <div id="armor-bar" class="bar-fill ar-fill"></div>
+            </div>
+            <span id="hud-armor" class="stat-num">0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom-Center Operator Ability Dock -->
+      <div id="ability-dock" class="ability-dock">
+        <div id="hud-agent-badge" class="agent-badge">BLAZE • STRIKER</div>
+        <div class="ability-row">
+          <button id="btn-skill-q" class="ability-card" data-skill="q" type="button">
+            <span class="ability-key">Q</span>
+            <img id="skill-q-icon" class="pixel-skill-icon" src="./assets/pixel/skill-dash.png" alt="Skill Q" />
+            <span id="skill-q-name" class="ability-name">DASH</span>
+            <span id="skill-q-pips" class="charge-pips"></span>
+            <span id="skill-q-cd" class="ability-cd hidden"></span>
+          </button>
+          <button id="btn-skill-space" class="ability-card" data-skill="space" type="button">
+            <span class="ability-key">SPC</span>
+            <img id="skill-space-icon" class="pixel-skill-icon" src="./assets/pixel/skill-stim.png" alt="Skill SPACE" />
+            <span id="skill-space-name" class="ability-name">OVERDRIVE</span>
+            <span id="skill-space-pips" class="charge-pips"></span>
+            <span id="skill-space-cd" class="ability-cd hidden"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom-Right Weapon & Slots -->
+    <div class="weapon-panel">
+      <div class="weapon-slots">
+        <button class="slot-btn" data-slot="primary"><span class="slot-key">1</span><span
+            id="slot-primary">NONE</span></button>
+        <button class="slot-btn active" data-slot="secondary"><span class="slot-key">2</span><span
+            id="slot-secondary">K-9 SILENCED</span></button>
+        <button class="slot-btn" data-slot="grenade"><span class="slot-key">G</span><span id="slot-grenade">FRAG
+            x0</span></button>
+      </div>
+      <div class="ammo-readout">
+        <div id="hud-weapon-name" class="weapon-name">K-9 SILENCED</div>
+        <div class="ammo-nums">
+          <span id="hud-ammo-mag" class="ammo-mag">12</span>
+          <span class="ammo-sep">/</span>
+          <span id="hud-ammo-reserve" class="ammo-res">48</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Mobile Touch Controls Overlay -->
+    <div id="touch-controls" class="touch-controls hidden">
+      <div id="stick-move" class="joystick-zone left">
+        <div class="joystick-base">
+          <div id="knob-move" class="joystick-knob"></div>
+        </div>
+      </div>
+      <div id="stick-aim" class="joystick-zone right">
+        <div class="joystick-base aim">
+          <div id="knob-aim" class="joystick-knob aim"></div>
+        </div>
+      </div>
+      <div class="touch-action-cluster">
+        <button id="touch-autofire" class="touch-btn active">AUTO</button>
+        <button id="touch-reload" class="touch-btn">RLD</button>
+        <button id="touch-grenade" class="touch-btn">FRAG</button>
+        <button id="touch-interact" class="touch-btn accent">CORE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Buy Menu Overlay -->
+  <div id="buy-overlay" class="modal-overlay hidden">
+    <div class="modal-card buy-card">
+      <div class="modal-header">
+        <div>
+          <h2>TACTICAL ARMORY</h2>
+          <p id="buy-status-note" class="modal-sub">Purchase gear before leaving spawn or during buy phase</p>
+        </div>
+        <div class="buy-cash-pill">CASH: <span id="buy-cash">$800</span></div>
+      </div>
+      <div id="buy-preset-bar" class="buy-preset-bar"></div>
+      <div id="buy-grid" class="buy-grid"></div>
+      <div class="modal-footer">
+        <span class="hint-text">Tip: Press [B] or [Esc] to close</span>
+        <button id="btn-close-buy" class="primary-btn">BACK TO COMBAT</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Menu / Full-Screen Valorant-Themed Lobby (CS Condensed Typography) -->
+  <div id="menu-overlay" class="val-lobby-overlay">
+    <!-- Atmospheric Valorant Dual-Glow Gradient Vignette over live 3D Split Map -->
+    <div class="val-backdrop-glow"></div>
+
+    <!-- TOP NAVIGATION BAR (Left Tabs | Center Skewed PLAY | Right Telemetry) -->
+    <header class="val-topbar">
+      <div class="val-nav-left">
+        <button type="button" class="val-home-btn menu-tab active" data-tab="play" title="SIGHTBREACH">
+          <span class="val-v-mark">SB</span>
+        </button>
+        <span class="val-brand-wordmark">SIGHT<span>BREACH</span></span>
+        <button type="button" class="val-nav-link menu-tab active" data-tab="play">OPERATORS</button>
+        <button type="button" class="val-nav-link menu-tab" data-tab="armory">ARMORY</button>
+        <button type="button" class="val-nav-link menu-tab" data-tab="controls">CONTROLS</button>
+      </div>
+
+      <!-- Center Angled Trapezoid PLAY Button -->
+      <div class="val-play-center">
+        <button id="btn-play" type="button" class="val-play-trapezoid">
+          <span class="val-play-icon">&#9654;</span>
+          <span class="val-play-text">PLAY</span>
+        </button>
+      </div>
+
+      <!-- Right Compact Currency & Rank Bar -->
+      <div class="val-nav-right">
+        <span class="val-stat-chip"><i class="val-dot-rank"></i><b id="menu-rank">RECRUIT I</b></span>
+        <span class="val-stat-chip coins"><i class="val-dot-coin"></i><b id="menu-coins">0</b></span>
+        <span id="menu-net-status" class="val-stat-chip status">OFFLINE</span>
+        <span id="menu-skin" class="hidden">MATTE OPS</span>
+      </div>
+    </header>
+
+    <!-- MIDDLE STAGE: Left Hero Briefing + Right Auto-Buy Quick Rail -->
+    <main class="val-stage">
+      <!-- TAB 1: PLAY / AGENTS HERO -->
+      <section class="val-hero menu-pane active" data-pane="play">
+        <div class="val-kicker">
+          <span class="val-event-tag">FROSTVALE // 3V3</span>
+          <span id="hero-role-sub" class="val-sub-kicker">STRIKER DIVISION</span>
+        </div>
+
+        <h1 id="hero-title" class="val-hero-title">SIGHT<span>BREACH</span></h1>
+        <p id="hero-desc" class="val-hero-desc">
+          High-tempo offline tactical strike. Choose Vanguard or Phantom, pick your operator class, and command your squad.
+        </p>
+
+        <!-- Compact Side Picker (VANGUARD / PHANTOM) -->
+        <div class="val-side-row">
+          <button type="button" class="team-choice val-side-pill active" data-team="CT">
+            <span class="side-dot ct"></span>
+            <b>VANGUARD (DEFEND)</b>
+          </button>
+          <button type="button" class="team-choice val-side-pill" data-team="T">
+            <span class="side-dot t"></span>
+            <b>PHANTOM (BREACH)</b>
+          </button>
+        </div>
+
+        <!-- Crisp White Tactical CTA (mirrors JOIN THE FIGHT) -->
+        <div class="val-hero-actions">
+          <button id="btn-play-hero" type="button" class="val-join-btn">JOIN THE FIGHT</button>
+          <div id="ad-reward-bar" class="val-ad-pill hidden">
+            <button id="btn-watch-ad-coins" type="button" class="val-ad-btn">+150 COINS (AD)</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: ARMORY HERO -->
+      <section class="val-hero menu-pane" data-pane="armory">
+        <div class="val-kicker">
+          <span class="val-event-tag">ARMORY</span>
+          <span class="val-sub-kicker">WEAPON FINISHES</span>
+        </div>
+        <h1 class="val-hero-title">TACTICAL <span>SKINS</span></h1>
+        <p class="val-hero-desc">
+          Unlock and equip custom weapon finishes using offline match coins. All progression is stored locally.
+        </p>
+        <div id="skin-list" class="val-skin-row"></div>
+      </section>
+
+      <!-- TAB 3: CONTROLS HERO -->
+      <section class="val-hero val-hero-wide menu-pane" data-pane="controls">
+        <div class="val-kicker">
+          <span class="val-event-tag">FIELD MANUAL</span>
+          <span class="val-sub-kicker">KEYBINDS</span>
+        </div>
+        <h1 class="val-hero-title">COMBAT <span>CONTROLS</span></h1>
+        <div class="val-controls-grid">
+          <div class="ctrl-row"><kbd>W A S D</kbd><span>Move Operator</span></div>
+          <div class="ctrl-row"><kbd>MOUSE</kbd><span>Aim (Auto-Aims in Range)</span></div>
+          <div class="ctrl-row"><kbd>Q</kbd><span>Signature Role Skill</span></div>
+          <div class="ctrl-row"><kbd>SPACE</kbd><span>Tactical Role Skill</span></div>
+          <div class="ctrl-row"><kbd>1 / 2 / G</kbd><span>Primary / Pistol / Frag</span></div>
+          <div class="ctrl-row"><kbd>R</kbd><span>Reload Weapon</span></div>
+          <div class="ctrl-row"><kbd>B / F</kbd><span>Buy Menu / Run Auto-Buy</span></div>
+          <div class="ctrl-row"><kbd>Z X T C V</kbd><span>Squad AI Strategy Orders</span></div>
+          <div class="ctrl-row"><kbd>E</kbd><span>Hold to Plant / Disarm Core</span></div>
+          <div class="ctrl-row"><kbd>ESC</kbd><span>Release Cursor / Menu</span></div>
+        </div>
+      </section>
+
+      <!-- RIGHT VERTICAL QUICK RAIL: Auto-Buy Presets (mirrors right icon rail!) -->
+      <aside class="val-right-rail" title="Auto-Buy Round Preset">
+        <div class="val-rail-label">AUTO<br/>BUY</div>
+        <div id="menu-preset-list" class="val-rail-stack"></div>
+      </aside>
+    </main>
+
+    <!-- BOTTOM SKEWED AGENT CARD CAROUSEL (mirrors the 5 slanted cards at bottom!) -->
+    <section class="val-carousel-wrap">
+      <div class="val-carousel-key">A</div>
+      <div id="menu-agent-list" class="val-agent-carousel"></div>
+      <div class="val-carousel-key">D</div>
+    </section>
+
+    <!-- SLIM BOTTOM UTILITY FOOTER -->
+    <footer class="val-bottombar">
+      <div class="val-footer-left">
+        <span class="val-key-hint"><kbd>Q</kbd> / <kbd>SPACE</kbd> SKILLS</span>
+        <span class="val-key-hint"><kbd>B</kbd> BUY</span>
+        <span class="val-key-hint"><kbd>Z-V</kbd> SQUAD STRAT</span>
+      </div>
+      <div class="val-footer-center">SIGHTBREACH // OFFLINE TACTICAL PROTOCOL</div>
+      <div class="val-footer-right">
+        <button type="button" class="val-foot-btn menu-tab" data-tab="armory">ARMORY</button>
+        <button type="button" class="val-foot-btn menu-tab" data-tab="controls">CONTROLS</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Match End Summary Modal -->
+  <div id="match-end-overlay" class="modal-overlay hidden">
+    <div class="modal-card summary-card">
+      <div id="summary-result" class="summary-result">VICTORY</div>
+      <div id="summary-score" class="summary-score">CT 5 - 2 T</div>
+      <div class="summary-stats">
+        <div><span>KILLS</span><strong id="sum-kills">0</strong></div>
+        <div><span>DEATHS</span><strong id="sum-deaths">0</strong></div>
+        <div><span>BASE COINS</span><strong id="sum-coins">+0</strong></div>
+      </div>
+      <div id="summary-ad-row" class="ad-reward-bar hidden">
+        <div>
+          <strong>DOUBLE YOUR MATCH REWARD</strong>
+          <small>Online bonus: Watch rewarded ad for 2x Coins</small>
+        </div>
+        <button id="btn-double-coins" class="reward-btn">2X COINS (AD)</button>
+      </div>
+      <div class="summary-actions">
+        <button id="btn-rematch" class="primary-btn">PLAY AGAIN</button>
+        <button id="btn-return-menu" class="secondary-btn">MAIN MENU</button>
+      </div>
+    </div>
+  </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+
+</html>

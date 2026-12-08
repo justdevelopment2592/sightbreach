@@ -1,0 +1,19 @@
+{
+  "name": "sightbreach",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SIGHTBREACH — Offline-first top-down 3D tactical shooter built with Three.js",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "assets": "bash aseprite/export.sh"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.11"
+  }
+}

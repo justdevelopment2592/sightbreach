@@ -3849,13 +3849,18 @@ body.touch-mode .hud-chip {
     height: 42px;
   }
 
-  /* Ability Dock neatly between Left & Right Sticks */
+  /* Ability Dock on RIGHT side, vertically stacked right beside Right Aim Stick for fast thumb taps */
   .ability-dock {
     bottom: calc(92px + env(safe-area-inset-bottom, 0px));
-    left: 50%;
-    transform: translateX(-50%);
+    left: auto;
+    right: calc(152px + env(safe-area-inset-right, 0px));
+    transform: none;
     gap: 3px;
     z-index: 17;
+  }
+
+  body:not(.touch-mode) .ability-dock {
+    right: max(10px, env(safe-area-inset-right, 0px));
   }
 
   .agent-badge {
@@ -3863,12 +3868,13 @@ body.touch-mode .hud-chip {
   }
 
   .ability-row {
-    gap: 5px;
+    flex-direction: column;
+    gap: 6px;
   }
 
   .ability-card {
-    min-width: 50px;
-    padding: 5px 5px 4px;
+    min-width: 56px;
+    padding: 5px 6px 4px;
     gap: 2px;
   }
 
@@ -4266,10 +4272,10 @@ body.touch-mode .hud-chip {
     height: 40px;
   }
 
-  /* Bottom-Center Trio: Vitals | Skills | Weapon (All Safely Between Sticks!) */
+  /* Bottom-Center Pair: Vitals & Weapon (Safely Between Left Stick & Right Skills/Aim) */
   .vitals-panel {
     bottom: max(8px, env(safe-area-inset-bottom, 0px));
-    left: calc(50% - 216px);
+    left: calc(50% - 178px);
     width: 142px;
     padding: 5px 8px;
   }
@@ -4311,12 +4317,18 @@ body.touch-mode .hud-chip {
     font-size: 11px;
   }
 
+  /* Skills on RIGHT side — vertical quick-tap pair hugging the left edge of the Right Aim/View Stick */
   .ability-dock {
-    bottom: max(8px, env(safe-area-inset-bottom, 0px));
-    left: 50%;
-    transform: translateX(-50%);
+    bottom: max(14px, env(safe-area-inset-bottom, 0px));
+    left: auto;
+    right: calc(168px + env(safe-area-inset-right, 0px));
+    transform: none;
     gap: 2px;
     z-index: 17;
+  }
+
+  body:not(.touch-mode) .ability-dock {
+    right: max(14px, env(safe-area-inset-right, 0px));
   }
 
   .agent-badge {
@@ -4324,12 +4336,13 @@ body.touch-mode .hud-chip {
   }
 
   .ability-row {
-    gap: 5px;
+    flex-direction: column;
+    gap: 6px;
   }
 
   .ability-card {
-    min-width: 62px;
-    padding: 4px 6px;
+    min-width: 64px;
+    padding: 5px 7px;
     gap: 2px;
   }
 
@@ -4338,12 +4351,12 @@ body.touch-mode .hud-chip {
   }
 
   .pixel-skill-icon {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
   }
 
   .ability-name {
-    font-size: 9px;
+    font-size: 9.5px;
     letter-spacing: 0.04em;
   }
 
@@ -4354,7 +4367,7 @@ body.touch-mode .hud-chip {
 
   .weapon-panel {
     bottom: max(8px, env(safe-area-inset-bottom, 0px));
-    left: calc(50% + 76px);
+    left: calc(50% - 26px);
     right: auto;
     align-items: flex-start;
     gap: 3px;
@@ -4462,21 +4475,25 @@ body.touch-mode .hud-chip {
   }
 }
 
-/* Narrower Landscape phones (<780px wide) — tighten bottom center trio so sticks never touch */
+/* Narrower Landscape phones (<780px wide) — tighten bottom pair so sticks & right skills never touch */
 @media (max-height: 540px) and (orientation: landscape) and (max-width: 780px) {
   .vitals-panel {
-    left: calc(50% - 176px);
+    left: calc(50% - 148px);
     width: 116px;
     padding: 4px 6px;
   }
 
+  .ability-dock {
+    right: calc(144px + env(safe-area-inset-right, 0px));
+  }
+
   .ability-card {
-    min-width: 50px;
-    padding: 3px 4px;
+    min-width: 54px;
+    padding: 4px 5px;
   }
 
   .weapon-panel {
-    left: calc(50% + 60px);
+    left: calc(50% - 24px);
   }
 
   .ammo-readout {

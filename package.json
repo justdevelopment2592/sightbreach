@@ -8,10 +8,12 @@
     "dev": "vite --host",
     "build": "vite build",
     "preview": "vite preview --host",
+    "server": "node server/index.js",
     "assets": "bash aseprite/export.sh"
   },
   "dependencies": {
-    "three": "^0.172.0"
+    "three": "^0.172.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "vite": "^6.0.11"

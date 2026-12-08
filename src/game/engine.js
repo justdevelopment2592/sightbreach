@@ -62,7 +62,7 @@ function formatTimer(seconds) {
 }
 
 export class StrikeOpsEngine {
-  constructor({ canvas, minimapCanvas, hud, sound, adManager, world }) {
+  constructor({ canvas, minimapCanvas, hud, sound, adManager, world, multiplayer = null }) {
     this.canvas = canvas;
     this.minimapCanvas = minimapCanvas;
     this.minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
@@ -70,8 +70,23 @@ export class StrikeOpsEngine {
     this.sound = sound;
     this.adManager = adManager;
     this.world = world;
+    this.mp = multiplayer;
 
     this.mapData = extractMapData();
+
+    // Multiplayer room/sync state
+    this.net = {
+      enabled: false,
+      isHost: false,
+      roomId: null,
+      teamSize: 3,
+      localActorId: null,
+      rosterMap: new Map(),
+      remoteInputs: new Map(),
+      snapshotAccum: 0,
+      inputAccum: 0,
+      localFiring: false
+    };
 
     // Match & phase state
     this.phase = 'MENU';
@@ -145,6 +160,17 @@ export class StrikeOpsEngine {
     this._running = false;
 
     this._bindEvents();
+    this._bindMultiplayer();
+  }
+
+  _bindMultiplayer() {
+    if (!this.mp) return;
+    this.mp.onSnapshot = (snap) => this._applyNetSnapshot(snap);
+    this.mp.onWorldEvent = (ev) => this._handleNetWorldEvent(ev);
+    this.mp.onRemoteInput = (msg) => this._handleRemoteInput(msg);
+    this.mp.onRemoteAction = (msg) => this._handleRemoteAction(msg);
+    this.mp.onPlayerLeft = (msg) => this._handleRemotePlayerLeft(msg);
+    this.mp.onHostMigrated = (msg) => this._handleHostMigrated(msg);
   }
 
   _createFreshBombState() {
@@ -384,7 +410,17 @@ export class StrikeOpsEngine {
 
   startMatch(playerTeam = 'CT', playerRole = null) {
     this.sound?.unlock();
+    this.mp?.leaveRoom();
     this._cleanupMatchEntities();
+
+    this.net.enabled = false;
+    this.net.isHost = false;
+    this.net.roomId = null;
+    this.net.teamSize = 3;
+    this.net.localActorId = null;
+    this.net.rosterMap.clear();
+    this.net.remoteInputs.clear();
+    this.hud?.setTeamSize?.(3);
 
     this.playerTeam = playerTeam === 'T' ? 'T' : 'CT';
     if (playerRole && AGENT_ROLES[playerRole]) {
@@ -400,6 +436,65 @@ export class StrikeOpsEngine {
     this.hud?.closeBuyMenu();
     this.hud?.showHUD(true);
     this._startNextRound();
+    if (!this.touch.active) {
+      this._requestCursorLock();
+    }
+  }
+
+  startOnlineMatch(matchConfig) {
+    this.sound?.unlock();
+    this._cleanupMatchEntities();
+
+    const teamSize = Math.max(3, Math.min(4, Number(matchConfig?.teamSize) || 3));
+    this.net.enabled = true;
+    this.net.isHost = Boolean(matchConfig?.isHost);
+    this.net.roomId = matchConfig?.roomId || null;
+    this.net.teamSize = teamSize;
+    this.net.localActorId = matchConfig?.yourActorId || null;
+    this.net.rosterMap.clear();
+    this.net.remoteInputs.clear();
+    this.net.snapshotAccum = 0;
+    this.net.inputAccum = 0;
+    this.net.localFiring = false;
+
+    const roster = Array.isArray(matchConfig?.roster) ? matchConfig.roster : [];
+    for (const entry of roster) {
+      if (entry && entry.actorId) {
+        this.net.rosterMap.set(entry.actorId, entry);
+      }
+    }
+
+    const myEntry = this.net.rosterMap.get(this.net.localActorId);
+    this.playerTeam = matchConfig?.yourTeam === 'T' ? 'T' : 'CT';
+    if (myEntry?.role && AGENT_ROLES[myEntry.role]) {
+      this.playerRole = myEntry.role;
+    }
+
+    this.scoreCT = 0;
+    this.scoreT = 0;
+    this.roundNumber = 1;
+    this.spectateTargetId = null;
+    this.hud?.setTeamSize?.(teamSize);
+
+    this._createMatchActors();
+
+    this.hud?.closeBuyMenu();
+    this.hud?.showHUD(true);
+
+    if (this.net.isHost) {
+      this.roundNumber = 0;
+      this._startNextRound();
+      this._broadcastNetSnapshot();
+    } else {
+      this.phase = 'BUY_PHASE';
+      this.phaseTimer = BUY_PHASE_DURATION;
+      this.hud?.showBanner(
+        'ONLINE MATCH LIVE',
+        `${roster.length} PLAYERS CONNECTED • ${teamSize}V${teamSize}`,
+        2600
+      );
+    }
+
     if (!this.touch.active) {
       this._requestCursorLock();
     }
@@ -427,6 +522,10 @@ export class StrikeOpsEngine {
     if (!this.player || !this.player.alive) return false;
     if (this.phase !== 'LIVE' && this.phase !== 'BOMB_PLANTED') return false;
     if (this.hud?.isBuyMenuOpen()) return false;
+    if (this.net.enabled && !this.net.isHost) {
+      this.mp?.sendPlayerAction({ kind: 'skill', slot });
+      return true;
+    }
     return this._triggerSkill(this.player, slot);
   }
 
@@ -456,6 +555,15 @@ export class StrikeOpsEngine {
 
   stopToMenu() {
     this._releaseCursorLock();
+    this.mp?.leaveRoom();
+    this.net.enabled = false;
+    this.net.isHost = false;
+    this.net.roomId = null;
+    this.net.teamSize = 3;
+    this.net.localActorId = null;
+    this.net.rosterMap.clear();
+    this.net.remoteInputs.clear();
+    this.hud?.setTeamSize?.(3);
     this.phase = 'MENU';
     this.mouse.down = false;
     this.interactHeld = false;
@@ -610,6 +718,9 @@ export class StrikeOpsEngine {
     this.teamStrategies[this.playerTeam] = strat.id;
     if (strat.id === 'PUSH_A') this.roundTargetSite = 'A';
     if (strat.id === 'PUSH_B') this.roundTargetSite = 'B';
+    if (this.net.enabled && !this.net.isHost) {
+      this.mp?.sendPlayerAction({ kind: 'strat', strategyId: strat.id });
+    }
 
     if (!silent) {
       this.sound?.playReload();
@@ -655,14 +766,32 @@ export class StrikeOpsEngine {
     const def = WEAPONS[weaponId];
     if (!def) return { ok: false, message: 'Unknown weapon' };
 
+    if (this.net.enabled && !this.net.isHost) {
+      if (def.slot === 'primary' && p.cash < def.price) {
+        return { ok: false, message: 'Not enough cash' };
+      }
+      this.mp?.sendPlayerAction({ kind: 'buy_weapon', weaponId });
+      this.sound?.playReload();
+      return { ok: true, message: `Purchased ${def.name}` };
+    }
+
+    return this._buyWeaponForActor(p, weaponId);
+  }
+
+  _buyWeaponForActor(p, weaponId) {
+    if (!p || !p.alive) return { ok: false, message: 'Cannot buy right now' };
+    const def = WEAPONS[weaponId];
+    if (!def) return { ok: false, message: 'Unknown weapon' };
+
     if (def.slot === 'secondary') {
       p.weapons.secondary = {
         id: def.id,
         mag: def.magSize,
         reserve: def.reserveMax
       };
-      this.switchSlot('secondary');
-      this.sound?.playReload();
+      if (p.isPlayer) this.switchSlot('secondary');
+      else p.activeSlot = 'secondary';
+      if (p.isPlayer) this.sound?.playReload();
       return { ok: true, message: `${def.name} ready` };
     }
 
@@ -686,7 +815,7 @@ export class StrikeOpsEngine {
 
     this.world?.updateActorWeapon(p, def.id, p.skinColor);
     p._renderedWeaponId = def.id;
-    this.sound?.playReload();
+    if (p.isPlayer) this.sound?.playReload();
 
     return { ok: true, message: `Purchased ${def.name}` };
   }
@@ -701,6 +830,21 @@ export class StrikeOpsEngine {
     const item = UTILITY_ITEMS.find((u) => u.id === itemId);
     if (!item) return { ok: false, message: 'Unknown utility item' };
 
+    if (this.net.enabled && !this.net.isHost) {
+      if (p.cash < item.price) return { ok: false, message: 'Not enough cash' };
+      this.mp?.sendPlayerAction({ kind: 'buy_utility', itemId });
+      this.sound?.playReload();
+      return { ok: true, message: `Purchased ${item.name}` };
+    }
+
+    return this._buyUtilityForActor(p, itemId);
+  }
+
+  _buyUtilityForActor(p, itemId) {
+    if (!p || !p.alive) return { ok: false, message: 'Cannot buy right now' };
+    const item = UTILITY_ITEMS.find((u) => u.id === itemId);
+    if (!item) return { ok: false, message: 'Unknown utility item' };
+
     if (item.id === 'armor') {
       if (p.armor >= 100) {
         return { ok: false, message: 'Armor already at 100%' };
@@ -710,7 +854,7 @@ export class StrikeOpsEngine {
       }
       p.cash -= item.price;
       p.armor = 100;
-      this.sound?.playReload();
+      if (p.isPlayer) this.sound?.playReload();
       return { ok: true, message: 'Kevlar + Helmet equipped' };
     }
 
@@ -723,7 +867,7 @@ export class StrikeOpsEngine {
       }
       p.cash -= item.price;
       p.grenades += 1;
-      this.sound?.playReload();
+      if (p.isPlayer) this.sound?.playReload();
       return { ok: true, message: 'HE Frag Grenade ready' };
     }
 
@@ -754,6 +898,10 @@ export class StrikeOpsEngine {
     if (this.phase !== 'LIVE' && this.phase !== 'BOMB_PLANTED' && this.phase !== 'BUY_PHASE') {
       return;
     }
+    if (this.net.enabled && !this.net.isHost) {
+      this.mp?.sendPlayerAction({ kind: 'reload' });
+      return;
+    }
     this._tryReload(this.player);
   }
 
@@ -761,6 +909,10 @@ export class StrikeOpsEngine {
     if (!this.player || !this.player.alive) return;
     if (this.phase !== 'LIVE' && this.phase !== 'BOMB_PLANTED') return;
     if (this.hud?.isBuyMenuOpen()) return;
+    if (this.net.enabled && !this.net.isHost) {
+      this.mp?.sendPlayerAction({ kind: 'grenade' });
+      return;
+    }
     this._throwGrenade(this.player);
   }
 
@@ -785,6 +937,9 @@ export class StrikeOpsEngine {
     const wid = this._getActiveWeaponId(p);
     this.world?.updateActorWeapon(p, wid, p.skinColor);
     p._renderedWeaponId = wid;
+    if (this.net.enabled && !this.net.isHost) {
+      this.mp?.sendPlayerAction({ kind: 'switch_slot', slot });
+    }
   }
 
   // =========================================================================
@@ -826,41 +981,66 @@ export class StrikeOpsEngine {
 
   _createMatchActors() {
     let callsignIdx = 0;
+    const teamSize = this.net.enabled ? this.net.teamSize : 3;
 
     const createTeam = (team) => {
-      // Assign balanced Valorant team roles (player keeps chosen role; bots fill complementary roles)
+      // Assign balanced operator roles (human players keep chosen roles; bots fill complementary roles)
       const otherRoles = ROLE_ORDER.filter((r) => r !== this.playerRole);
       const teamRoles =
         team === this.playerTeam
-          ? [this.playerRole, otherRoles[0], otherRoles[1]]
+          ? [this.playerRole, otherRoles[0], otherRoles[1], otherRoles[2] || ROLE_ORDER[0]]
           : [
               ROLE_ORDER[0],
               ROLE_ORDER[1],
-              ROLE_ORDER[2 + (Math.random() < 0.5 ? 0 : 1)]
+              ROLE_ORDER[2],
+              ROLE_ORDER[3]
             ];
 
-      for (let slotIndex = 0; slotIndex < 3; slotIndex++) {
-        const isPlayer = team === this.playerTeam && slotIndex === 0;
-        const agentRole = teamRoles[slotIndex % teamRoles.length];
+      for (let slotIndex = 0; slotIndex < teamSize; slotIndex++) {
+        const actorId = `${team}_${slotIndex}`;
+        const rosterEntry = this.net.enabled ? this.net.rosterMap.get(actorId) : null;
+        const isHuman = this.net.enabled
+          ? Boolean(rosterEntry)
+          : team === this.playerTeam && slotIndex === 0;
+        const isPlayer = this.net.enabled
+          ? actorId === this.net.localActorId
+          : team === this.playerTeam && slotIndex === 0;
+        const isRemoteHuman = this.net.enabled && isHuman && !isPlayer;
+
+        const agentRole =
+          rosterEntry?.role && AGENT_ROLES[rosterEntry.role]
+            ? rosterEntry.role
+            : teamRoles[slotIndex % teamRoles.length];
         const roleDef = AGENT_ROLES[agentRole] || AGENT_ROLES.duelist;
-        const name = isPlayer ? 'YOU' : BOT_CALLSIGNS[callsignIdx++ % BOT_CALLSIGNS.length];
-        const skinColor = isPlayer
-          ? this.activeSkinColor
-          : team === 'CT'
-            ? 0x2c3645
-            : 0x3b3129;
+        const name = isPlayer
+          ? rosterEntry?.callsign || 'YOU'
+          : rosterEntry?.callsign || BOT_CALLSIGNS[callsignIdx++ % BOT_CALLSIGNS.length];
+
+        let skinColor = team === 'CT' ? 0x2c3645 : 0x3b3129;
+        if (isPlayer) {
+          skinColor = this.activeSkinColor;
+        } else if (rosterEntry?.skinId) {
+          const foundSkin = WEAPON_SKINS.find((s) => s.id === rosterEntry.skinId);
+          if (foundSkin) skinColor = foundSkin.color;
+        }
 
         const actor = {
-          id: `${team}_${slotIndex}`,
+          id: actorId,
           name,
           team,
           slotIndex,
           isPlayer,
+          isHuman,
+          isRemoteHuman,
           agentRole,
           x: 0,
           z: 0,
           vx: 0,
           vz: 0,
+          _netX: 0,
+          _netZ: 0,
+          _netAngle: team === 'CT' ? -Math.PI * 0.5 : Math.PI * 0.5,
+          _hasNetPos: false,
           angle: team === 'CT' ? -Math.PI * 0.5 : Math.PI * 0.5,
           alive: true,
           hp: 100,
@@ -1017,8 +1197,8 @@ export class StrikeOpsEngine {
         actor.activeSlot = 'secondary';
       }
 
-      // Reset bot AI & purchase round gear
-      if (!actor.isPlayer) {
+      // Reset bot AI & purchase round gear (skip AI setup for human players)
+      if (!actor.isPlayer && !actor.isRemoteHuman) {
         actor.ai = {
           path: [],
           pathIndex: 0,
@@ -1079,6 +1259,13 @@ export class StrikeOpsEngine {
       `STRAT: ${allyStrat.label} [Z/X/T/C/V]${autoBuyNote || ' • PRESS B FOR SHOP'}`,
       2800
     );
+
+    if (this.net.enabled && this.net.isHost) {
+      this.mp?.sendWorldEvent({
+        type: 'round_start',
+        roundNumber: this.roundNumber
+      });
+    }
   }
 
   // =========================================================================
@@ -1090,6 +1277,12 @@ export class StrikeOpsEngine {
       this.world?.updateMenuOrbit(this.elapsedSec);
       this.world?.updateEffects(dt);
       this.world?.render();
+      return;
+    }
+
+    // Non-host online client runs responsive input + smooth interpolation from host snapshots
+    if (this.net.enabled && !this.net.isHost) {
+      this._updateClientMultiplayer(dt);
       return;
     }
 
@@ -1132,7 +1325,9 @@ export class StrikeOpsEngine {
 
       for (let i = 0; i < this.actors.length; i++) {
         const actor = this.actors[i];
-        if (!actor.isPlayer && actor.alive) {
+        if (actor.isRemoteHuman && actor.alive) {
+          this._applyRemoteHumanTick(actor, dt);
+        } else if (!actor.isPlayer && !actor.isRemoteHuman && actor.alive) {
           const aiCtx = {
             actors: this.actors,
             player: this.player,
@@ -1197,6 +1392,15 @@ export class StrikeOpsEngine {
 
     // Sync weapon meshes, visibility, vision cone, camera
     this._syncWorldVisuals(dt);
+
+    // Online Host: broadcast authoritative state snapshot at 20Hz
+    if (this.net.enabled && this.net.isHost) {
+      this.net.snapshotAccum += dt;
+      if (this.net.snapshotAccum >= 0.05) {
+        this.net.snapshotAccum = 0;
+        this._broadcastNetSnapshot();
+      }
+    }
 
     // Render 3D scene & minimap & HUD
     this.world?.updateEffects(dt);
@@ -1764,6 +1968,28 @@ export class StrikeOpsEngine {
       } else if (wallHit.hit && impactInPOV) {
         this.world?.spawnHitSparks(endX, endZ, 0xffd166);
       }
+
+      if (this.net.enabled && this.net.isHost) {
+        if (!this._netShotRays) this._netShotRays = [];
+        this._netShotRays.push([
+          Number(endX.toFixed(2)),
+          Number(endZ.toFixed(2)),
+          hitEnemy ? 1 : hitTurret ? 2 : wallHit.hit ? 3 : 0
+        ]);
+      }
+    }
+
+    if (this.net.enabled && this.net.isHost && this._netShotRays?.length) {
+      this.mp?.sendWorldEvent({
+        type: 'shot',
+        actorId: actor.id,
+        weaponId: def.id,
+        mx: Number(muzzleX.toFixed(2)),
+        mz: Number(muzzleZ.toFixed(2)),
+        ang: Number(actor.angle.toFixed(3)),
+        rays: this._netShotRays
+      });
+      this._netShotRays = null;
     }
 
     if (hitAnyEnemy && actor.isPlayer) {
@@ -1844,13 +2070,17 @@ export class StrikeOpsEngine {
         this.bomb.defuseProgress = 0;
       }
 
-      this.hud?.pushKillFeed({
+      const kf = {
         killerName: attacker ? attacker.name : 'CORE',
         killerTeam: attacker ? attacker.team : 'T',
         victimName: target.name,
         victimTeam: target.team,
         weaponName
-      });
+      };
+      this.hud?.pushKillFeed(kf);
+      if (this.net.enabled && this.net.isHost) {
+        this.mp?.sendWorldEvent({ type: 'killfeed', ...kf });
+      }
 
       if (target.isPlayer && this.hud?.isBuyMenuOpen()) {
         this.hud.closeBuyMenu();
@@ -1949,6 +2179,13 @@ export class StrikeOpsEngine {
     this.world?.spawnExplosion(g.x, g.z);
     this.sound?.playExplosion(0.75);
     this._emitSound(g.x, g.z, g.owner.team, 'explosion', 11.0);
+    if (this.net.enabled && this.net.isHost) {
+      this.mp?.sendWorldEvent({
+        type: 'explosion',
+        x: Number(g.x.toFixed(2)),
+        z: Number(g.z.toFixed(2))
+      });
+    }
 
     const viewer = this._getCameraViewer();
     if (viewer) {
@@ -2610,6 +2847,16 @@ export class StrikeOpsEngine {
     const title =
       winnerTeam === 'CT' ? 'VANGUARD WINS' : 'PHANTOM WINS';
     this.hud?.showBanner(title, reason, 2600);
+
+    if (this.net.enabled && this.net.isHost) {
+      this.mp?.sendWorldEvent({
+        type: 'round_end',
+        winnerTeam,
+        reason,
+        scoreCT: this.scoreCT,
+        scoreT: this.scoreT
+      });
+    }
   }
 
   _finishMatch() {
@@ -2645,6 +2892,14 @@ export class StrikeOpsEngine {
       }
       return false;
     };
+
+    if (this.net.enabled && this.net.isHost) {
+      this.mp?.sendWorldEvent({
+        type: 'match_end',
+        scoreCT: this.scoreCT,
+        scoreT: this.scoreT
+      });
+    }
 
     this.hud?.showMatchSummary({
       won,
@@ -3129,5 +3384,574 @@ export class StrikeOpsEngine {
       return Math.hypot(p.x - center.x, p.z - center.z) <= 10.5;
     }
     return false;
+  }
+
+  // =========================================================================
+  // WebSocket Multiplayer Sync (Host Authoritative + Smooth Client Interpolation)
+  // =========================================================================
+
+  _handleRemoteInput(msg) {
+    if (!msg || !msg.actorId || !msg.input) return;
+    this.net.remoteInputs.set(msg.actorId, {
+      ...msg.input,
+      ts: performance.now()
+    });
+  }
+
+  _handleRemoteAction(msg) {
+    if (!msg || !msg.actorId || !msg.action) return;
+    const actor = this.actors.find((a) => a.id === msg.actorId);
+    if (!actor) return;
+    const act = msg.action;
+
+    switch (act.kind) {
+      case 'reload':
+        if (actor.alive) this._tryReload(actor);
+        break;
+      case 'grenade':
+        if (actor.alive && (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')) {
+          this._throwGrenade(actor);
+        }
+        break;
+      case 'skill':
+        if (actor.alive && (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')) {
+          this._triggerSkill(actor, act.slot === 'space' ? 'space' : 'q');
+        }
+        break;
+      case 'buy_weapon':
+        if (this.phase === 'BUY_PHASE' || (this.phase === 'LIVE' && this.roundElapsed <= LIVE_BUY_WINDOW)) {
+          this._buyWeaponForActor(actor, act.weaponId);
+        }
+        break;
+      case 'buy_utility':
+        if (this.phase === 'BUY_PHASE' || (this.phase === 'LIVE' && this.roundElapsed <= LIVE_BUY_WINDOW)) {
+          this._buyUtilityForActor(actor, act.itemId);
+        }
+        break;
+      case 'switch_slot':
+        if (actor.alive && (act.slot === 'primary' || act.slot === 'secondary')) {
+          if (act.slot === 'primary' && !actor.weapons.primary) break;
+          actor.activeSlot = act.slot;
+          actor.reloading = false;
+          actor.reloadTimer = 0;
+          const wid = this._getActiveWeaponId(actor);
+          this.world?.updateActorWeapon(actor, wid, actor.skinColor);
+          actor._renderedWeaponId = wid;
+        }
+        break;
+      case 'strat':
+        if (TEAM_STRATEGIES[act.strategyId]) {
+          this.teamStrategies[actor.team] = act.strategyId;
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  _handleRemotePlayerLeft(msg) {
+    if (!msg || !msg.actorId) return;
+    const actor = this.actors.find((a) => a.id === msg.actorId);
+    this.net.remoteInputs.delete(msg.actorId);
+    if (actor) {
+      actor.isRemoteHuman = false;
+      actor.isHuman = false;
+      actor.name = `AI ${actor.name}`.slice(0, 14);
+      if (!actor.ai) {
+        actor.ai = {
+          path: [],
+          pathIndex: 0,
+          repathTimer: 0.2,
+          targetId: null,
+          reactionTimer: 0,
+          lastKnownTarget: null,
+          investigatePos: null,
+          investigateTimer: 0,
+          strafeDir: 1,
+          strafeTimer: 0.7,
+          burstTimer: 0.45,
+          burstPause: 0,
+          scanAngle: actor.angle,
+          scanTimer: 1.5,
+          stuckTimer: 0,
+          lastX: actor.x,
+          lastZ: actor.z,
+          roundSite: this.roundTargetSite,
+          stageIndex: 0,
+          lastStrategy: null,
+          grenadeCooldown: 4.0
+        };
+      }
+      this.hud?.showBanner('PLAYER DISCONNECTED', `${msg.callsign || actor.name} REPLACED BY AI`, 1800);
+    }
+  }
+
+  _handleHostMigrated(msg) {
+    this.net.isHost = Boolean(msg?.isHost);
+    if (this.net.isHost) {
+      this.hud?.showBanner('HOST MIGRATED', 'YOU ARE NOW MATCH HOST', 2000);
+      this._broadcastNetSnapshot();
+    }
+  }
+
+  _applyRemoteHumanTick(actor, dt) {
+    const inp = this.net.remoteInputs.get(actor.id);
+    if (!inp || performance.now() - inp.ts > 2500) {
+      actor.vx = 0;
+      actor.vz = 0;
+      return;
+    }
+
+    const moveX = Number.isFinite(inp.moveX) ? Math.max(-1, Math.min(1, inp.moveX)) : 0;
+    const moveZ = Number.isFinite(inp.moveZ) ? Math.max(-1, Math.min(1, inp.moveZ)) : 0;
+    if (Number.isFinite(inp.angle)) {
+      actor.angle = normalizeAngle(inp.angle);
+    }
+
+    // Plant / Defuse check
+    if (inp.interactHeld && (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')) {
+      if (
+        actor.team === 'T' &&
+        actor.hasBomb &&
+        !this.bomb.planted &&
+        this._getSiteAt(actor.x, actor.z)
+      ) {
+        actor.vx = 0;
+        actor.vz = 0;
+        this._startOrContinuePlant(actor, dt);
+        return;
+      }
+      if (
+        actor.team === 'CT' &&
+        this.bomb.planted &&
+        Math.hypot(actor.x - this.bomb.x, actor.z - this.bomb.z) < DEFUSE_RANGE
+      ) {
+        actor.vx = 0;
+        actor.vz = 0;
+        this._startOrContinueDefuse(actor, dt);
+        return;
+      }
+    }
+
+    if (Math.abs(moveX) > 0.02 || Math.abs(moveZ) > 0.02) {
+      this._moveActor(actor, moveX, moveZ, dt, 1.0);
+    } else {
+      actor.vx = 0;
+      actor.vz = 0;
+    }
+
+    if (inp.firing && (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')) {
+      this._tryFire(actor);
+    }
+  }
+
+  _broadcastNetSnapshot() {
+    if (!this.mp) return;
+    const snapshot = {
+      p: this.phase,
+      pt: Number(this.phaseTimer.toFixed(2)),
+      re: Number(this.roundElapsed.toFixed(2)),
+      rn: this.roundNumber,
+      sc: this.scoreCT,
+      st: this.scoreT,
+      b: {
+        pl: this.bomb.planted,
+        dr: this.bomb.dropped,
+        x: Number(this.bomb.x.toFixed(2)),
+        z: Number(this.bomb.z.toFixed(2)),
+        t: Number(this.bomb.timer.toFixed(2)),
+        pp: Number(this.bomb.plantProgress.toFixed(2)),
+        dp: Number(this.bomb.defuseProgress.toFixed(2)),
+        pid: this.bomb.planter ? this.bomb.planter.id : null,
+        did: this.bomb.defuser ? this.bomb.defuser.id : null
+      },
+      a: this.actors.map((a) => {
+        const w = this._getActiveWeapon(a);
+        return {
+          id: a.id,
+          x: Number(a.x.toFixed(2)),
+          z: Number(a.z.toFixed(2)),
+          ang: Number(a.angle.toFixed(3)),
+          hp: a.hp,
+          ar: a.armor,
+          al: a.alive ? 1 : 0,
+          ca: a.cash,
+          k: a.kills,
+          d: a.deaths,
+          hb: a.hasBomb ? 1 : 0,
+          sl: a.activeSlot,
+          pr: a.weapons.primary ? a.weapons.primary.id : null,
+          mg: w.mag,
+          rs: w.reserve,
+          rl: a.reloading ? 1 : 0,
+          gr: a.grenades,
+          st: Number((a.stimTimer || 0).toFixed(2)),
+          bl: Number((a.blindTimer || 0).toFixed(2)),
+          rv: Number((a.revealedTimer || 0).toFixed(2)),
+          sq: a.skills?.q ? [a.skills.q.charges, Number(a.skills.q.cooldown.toFixed(1))] : [0, 0],
+          ss: a.skills?.space ? [a.skills.space.charges, Number(a.skills.space.cooldown.toFixed(1))] : [0, 0]
+        };
+      }),
+      zn: this.tacticalZones.map((z) => ({
+        id: z.id,
+        type: z.type,
+        team: z.team,
+        x: Number(z.x.toFixed(2)),
+        z: Number(z.z.toFixed(2)),
+        r: z.radius,
+        ttl: Number(z.ttl.toFixed(2))
+      })),
+      tr: this.turrets.map((t) => ({
+        id: t.id,
+        team: t.team,
+        x: Number(t.x.toFixed(2)),
+        z: Number(t.z.toFixed(2)),
+        ang: Number(t.angle.toFixed(2)),
+        hp: Math.round(t.hp),
+        maxHp: t.maxHp
+      }))
+    };
+    this.mp.sendStateSnapshot(snapshot);
+  }
+
+  _applyNetSnapshot(snap) {
+    if (!snap || !this.net.enabled || this.net.isHost) return;
+
+    this.phase = snap.p || this.phase;
+    this.phaseTimer = typeof snap.pt === 'number' ? snap.pt : this.phaseTimer;
+    this.roundElapsed = typeof snap.re === 'number' ? snap.re : this.roundElapsed;
+    this.roundNumber = typeof snap.rn === 'number' ? snap.rn : this.roundNumber;
+    this.scoreCT = typeof snap.sc === 'number' ? snap.sc : this.scoreCT;
+    this.scoreT = typeof snap.st === 'number' ? snap.st : this.scoreT;
+
+    if (snap.b) {
+      this.bomb.planted = Boolean(snap.b.pl);
+      this.bomb.dropped = Boolean(snap.b.dr);
+      this.bomb.x = snap.b.x || 0;
+      this.bomb.z = snap.b.z || 0;
+      this.bomb.timer = typeof snap.b.t === 'number' ? snap.b.t : this.bomb.timer;
+      this.bomb.plantProgress = snap.b.pp || 0;
+      this.bomb.defuseProgress = snap.b.dp || 0;
+      this.bomb.planter = snap.b.pid ? this.actors.find((a) => a.id === snap.b.pid) || null : null;
+      this.bomb.defuser = snap.b.did ? this.actors.find((a) => a.id === snap.b.did) || null : null;
+      this.world?.setBombPlanted(this.bomb.planted, this.bomb.x, this.bomb.z, this.elapsedSec);
+    }
+
+    if (Array.isArray(snap.a)) {
+      for (const sa of snap.a) {
+        const actor = this.actors.find((a) => a.id === sa.id);
+        if (!actor) continue;
+
+        const wasAlive = actor.alive;
+        actor.alive = Boolean(sa.al);
+        actor.hp = sa.hp;
+        actor.armor = sa.ar;
+        actor.cash = sa.ca;
+        actor.kills = sa.k;
+        actor.deaths = sa.d;
+        actor.hasBomb = Boolean(sa.hb);
+        actor.activeSlot = sa.sl || 'secondary';
+        actor.reloading = Boolean(sa.rl);
+        actor.grenades = sa.gr || 0;
+        actor.stimTimer = sa.st || 0;
+        actor.blindTimer = sa.bl || 0;
+        actor.revealedTimer = sa.rv || 0;
+
+        if (sa.pr) {
+          if (!actor.weapons.primary || actor.weapons.primary.id !== sa.pr) {
+            const def = WEAPONS[sa.pr];
+            actor.weapons.primary = {
+              id: sa.pr,
+              mag: def ? def.magSize : 30,
+              reserve: def ? def.reserveMax : 90
+            };
+          }
+        } else {
+          actor.weapons.primary = null;
+        }
+
+        const activeW = this._getActiveWeapon(actor);
+        if (activeW) {
+          activeW.mag = sa.mg;
+          activeW.reserve = sa.rs;
+        }
+
+        if (actor.skills?.q && Array.isArray(sa.sq)) {
+          actor.skills.q.charges = sa.sq[0];
+          actor.skills.q.cooldown = sa.sq[1];
+        }
+        if (actor.skills?.space && Array.isArray(sa.ss)) {
+          actor.skills.space.charges = sa.ss[0];
+          actor.skills.space.cooldown = sa.ss[1];
+        }
+
+        actor._netX = sa.x;
+        actor._netZ = sa.z;
+        actor._netAngle = sa.ang;
+
+        // Snap immediately on first packet, round respawn, or large teleport/dash
+        const distErr = Math.hypot(sa.x - actor.x, sa.z - actor.z);
+        if (!actor._hasNetPos || (!wasAlive && actor.alive) || distErr > 4.2) {
+          actor.x = sa.x;
+          actor.z = sa.z;
+          if (!actor.isPlayer) actor.angle = sa.ang;
+          actor._hasNetPos = true;
+        }
+
+        this.world?.setActorBombCarry(actor, actor.hasBomb);
+        const wid = this._getActiveWeaponId(actor);
+        if (actor._renderedWeaponId !== wid) {
+          this.world?.updateActorWeapon(actor, wid, actor.skinColor);
+          actor._renderedWeaponId = wid;
+        }
+      }
+    }
+
+    // Sync tactical zones (smoke / heal / recon)
+    if (Array.isArray(snap.zn)) {
+      const incomingIds = new Set(snap.zn.map((z) => z.id));
+      for (let i = this.tacticalZones.length - 1; i >= 0; i--) {
+        if (!incomingIds.has(this.tacticalZones[i].id)) {
+          this.world?.removeZoneMesh(this.tacticalZones[i]);
+          this.tacticalZones.splice(i, 1);
+        }
+      }
+      for (const sz of snap.zn) {
+        let existing = this.tacticalZones.find((z) => z.id === sz.id);
+        if (!existing) {
+          existing = {
+            id: sz.id,
+            type: sz.type,
+            team: sz.team,
+            x: sz.x,
+            z: sz.z,
+            radius: sz.r,
+            ttl: sz.ttl,
+            maxTtl: Math.max(sz.ttl, 1),
+            mesh: null
+          };
+          existing.mesh = this.world?.createZoneMesh?.(existing) || null;
+          this.tacticalZones.push(existing);
+        } else {
+          existing.ttl = sz.ttl;
+        }
+      }
+    }
+
+    // Sync turrets
+    if (Array.isArray(snap.tr)) {
+      const incomingIds = new Set(snap.tr.map((t) => t.id));
+      for (let i = this.turrets.length - 1; i >= 0; i--) {
+        if (!incomingIds.has(this.turrets[i].id)) {
+          this.world?.removeTurretMesh(this.turrets[i]);
+          this.turrets.splice(i, 1);
+        }
+      }
+      for (const st of snap.tr) {
+        let existing = this.turrets.find((t) => t.id === st.id);
+        if (!existing) {
+          existing = {
+            id: st.id,
+            team: st.team,
+            x: st.x,
+            z: st.z,
+            angle: st.ang,
+            hp: st.hp,
+            maxHp: st.maxHp,
+            mesh: null
+          };
+          existing.mesh = this.world?.createTurretMesh?.(existing) || null;
+          this.turrets.push(existing);
+        } else {
+          existing.angle = st.ang;
+          existing.hp = st.hp;
+        }
+      }
+    }
+  }
+
+  _handleNetWorldEvent(ev) {
+    if (!ev || !ev.type) return;
+    const viewer = this._getCameraViewer();
+
+    switch (ev.type) {
+      case 'shot': {
+        const def = WEAPONS[ev.weaponId] || WEAPONS.pistol;
+        const shooter = this.actors.find((a) => a.id === ev.actorId);
+        const shooterInPOV =
+          !shooter ||
+          shooter.isPlayer ||
+          (viewer && this._canObserverSeeTarget(viewer, shooter));
+        if (shooterInPOV) {
+          this.world?.spawnMuzzleFlash(ev.mx, ev.mz, ev.ang || 0);
+        }
+        const distToViewer = viewer ? Math.hypot(ev.mx - viewer.x, ev.mz - viewer.z) : 0;
+        const vol = Math.max(0.14, 1 - distToViewer / 36);
+        this.sound?.playGunshot(def.id, vol);
+        if (Array.isArray(ev.rays)) {
+          for (const [ex, ez, hitType] of ev.rays) {
+            if (shooterInPOV || (viewer && this._isPointInViewerPOV(viewer, ex, ez))) {
+              this.world?.spawnTracer(ev.mx, ev.mz, ex, ez, def.tracerColor);
+              if (hitType === 1) this.world?.spawnHitSparks(ex, ez, 0xff4d4f);
+              else if (hitType === 2) this.world?.spawnHitSparks(ex, ez, 0x34d399);
+              else if (hitType === 3) this.world?.spawnHitSparks(ex, ez, 0xffd166);
+            }
+          }
+        }
+        break;
+      }
+      case 'killfeed': {
+        this.hud?.pushKillFeed(ev);
+        break;
+      }
+      case 'explosion': {
+        this.world?.spawnExplosion(ev.x, ev.z);
+        this.sound?.playExplosion(0.75);
+        break;
+      }
+      case 'round_start': {
+        this.hud?.showBanner(`ROUND ${ev.roundNumber}`, 'ONLINE MULTIPLAYER • PRESS B FOR SHOP', 2400);
+        break;
+      }
+      case 'round_end': {
+        this.scoreCT = ev.scoreCT ?? this.scoreCT;
+        this.scoreT = ev.scoreT ?? this.scoreT;
+        this.sound?.playChime(ev.winnerTeam === this.playerTeam);
+        const title = ev.winnerTeam === 'CT' ? 'VANGUARD WINS' : 'PHANTOM WINS';
+        this.hud?.showBanner(title, ev.reason || '', 2600);
+        break;
+      }
+      case 'match_end': {
+        this.scoreCT = ev.scoreCT ?? this.scoreCT;
+        this.scoreT = ev.scoreT ?? this.scoreT;
+        this._finishMatch();
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  _updateClientMultiplayer(dt) {
+    const p = this.player;
+    const buyOpen = Boolean(this.hud?.isBuyMenuOpen());
+
+    let moveX = 0;
+    let moveZ = 0;
+    let firing = false;
+    const holdingInteract = !buyOpen && (this.keys.has('KeyE') || this.interactHeld);
+
+    if (
+      p &&
+      p.alive &&
+      !buyOpen &&
+      (this.phase === 'BUY_PHASE' || this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')
+    ) {
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ -= 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ += 1;
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
+      if (Math.abs(this.touch.moveX) > 0.08 || Math.abs(this.touch.moveY) > 0.08) {
+        moveX = this.touch.moveX;
+        moveZ = this.touch.moveY;
+      }
+
+      // Responsive local client prediction
+      if (Math.abs(moveX) > 0.01 || Math.abs(moveZ) > 0.01) {
+        this._moveActor(p, moveX, moveZ, dt, 1.0);
+      } else {
+        p.vx = 0;
+        p.vz = 0;
+      }
+
+      // Local aiming & auto-aim lock
+      let lockedTarget = null;
+      if (
+        (this.autoAimEnabled || (this.touch.active && this.touch.autoFire)) &&
+        (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')
+      ) {
+        lockedTarget = this._findAutoAimTarget(p);
+      }
+
+      if (lockedTarget) {
+        const targetAng = Math.atan2(lockedTarget.z - p.z, lockedTarget.x - p.x);
+        p.angle = rotateTowards(p.angle, targetAng, 20.0 * dt);
+        if (Math.abs(normalizeAngle(targetAng - p.angle)) <= 0.24) {
+          firing = true;
+        }
+      } else if (this.touch.active) {
+        const aimMag = Math.hypot(this.touch.aimX, this.touch.aimY);
+        if (this.touch.aiming && aimMag > 0.12) {
+          p.angle = rotateTowards(p.angle, Math.atan2(this.touch.aimY, this.touch.aimX), 18.0 * dt);
+          if (!this.touch.autoFire && aimMag > 0.62) firing = true;
+        } else if (Math.hypot(moveX, moveZ) > 0.15) {
+          p.angle = rotateTowards(p.angle, Math.atan2(moveZ, moveX), 10.0 * dt);
+        }
+      } else {
+        if (this.mouse.hasMoved && this.world?.screenToWorld) {
+          const hit = this.world.screenToWorld(this.mouse.clientX, this.mouse.clientY);
+          if (hit && Number.isFinite(hit.x) && Number.isFinite(hit.z)) {
+            this.mouse.worldX = hit.x;
+            this.mouse.worldZ = hit.z;
+            const dx = hit.x - p.x;
+            const dz = hit.z - p.z;
+            if (dx * dx + dz * dz > 0.01) p.angle = Math.atan2(dz, dx);
+          }
+        }
+        if (this.mouse.down && (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')) {
+          firing = true;
+        }
+      }
+    }
+
+    // Smoothly reconcile local player & interpolate all remote actors toward host snapshot
+    const lerpAlpha = 1 - Math.exp(-14 * dt);
+    const localReconcileAlpha = 1 - Math.exp(-6 * dt);
+    for (let i = 0; i < this.actors.length; i++) {
+      const a = this.actors[i];
+      if (!a._hasNetPos) continue;
+      if (a.isPlayer) {
+        const err = Math.hypot(a._netX - a.x, a._netZ - a.z);
+        if (err > 0.35) {
+          a.x += (a._netX - a.x) * localReconcileAlpha;
+          a.z += (a._netZ - a.z) * localReconcileAlpha;
+        }
+      } else {
+        const prevX = a.x;
+        const prevZ = a.z;
+        a.x += (a._netX - a.x) * lerpAlpha;
+        a.z += (a._netZ - a.z) * lerpAlpha;
+        a.vx = (a.x - prevX) / Math.max(0.008, dt);
+        a.vz = (a.z - prevZ) / Math.max(0.008, dt);
+        a.angle = rotateTowards(a.angle, a._netAngle, 22 * dt);
+      }
+    }
+
+    // Send player input to Host at 20Hz (or immediately when firing toggles)
+    this.net.inputAccum += dt;
+    if (this.net.inputAccum >= 0.05 || firing !== this.net.localFiring) {
+      this.net.inputAccum = 0;
+      this.net.localFiring = firing;
+      this.mp?.sendPlayerInput({
+        moveX: Number(moveX.toFixed(2)),
+        moveZ: Number(moveZ.toFixed(2)),
+        angle: Number((p?.angle || 0).toFixed(3)),
+        firing,
+        interactHeld: holdingInteract
+      });
+    }
+
+    this._updateSoundPings(dt);
+    this._updatePlayerActionPrompt();
+    this._updateFlashOverlay(p?.alive ? p.blindTimer : 0);
+    if (this.hud?.isBuyMenuOpen() && !this._canPlayerBuy()) {
+      this.hud.closeBuyMenu();
+    }
+
+    this._syncWorldVisuals(dt);
+    this.world?.updateEffects(dt);
+    this.world?.render();
+    this._renderMinimap();
+    this._pushHUDUpdate();
   }
 }

@@ -259,7 +259,8 @@
 
         <!-- Crisp White Tactical CTA (mirrors JOIN THE FIGHT) -->
         <div class="val-hero-actions">
-          <button id="btn-play-hero" type="button" class="val-join-btn">JOIN THE FIGHT</button>
+          <button id="btn-play-hero" type="button" class="val-join-btn">QUEUE ONLINE (UP TO 7)</button>
+          <button id="btn-play-ai" type="button" class="val-ai-btn">SOLO VS AI</button>
           <div id="ad-reward-bar" class="val-ad-pill hidden">
             <button id="btn-watch-ad-coins" type="button" class="val-ad-btn">+150 COINS (AD)</button>
           </div>
@@ -327,6 +328,53 @@
         <button type="button" class="val-foot-btn menu-tab" data-tab="controls">CONTROLS</button>
       </div>
     </footer>
+  </div>
+
+  <!-- Matchmaking Queue Overlay (WebSocket Up to 7 Players + 2-Min Auto-AI Fallback) -->
+  <div id="queue-overlay" class="modal-overlay hidden">
+    <div class="modal-card queue-card">
+      <div class="queue-head">
+        <div>
+          <span class="queue-badge">ONLINE MATCHMAKING // UP TO 7 PLAYERS</span>
+          <h2>SEARCHING FOR OPERATORS</h2>
+          <p id="queue-status-text" class="modal-sub">Connecting to WebSocket matchmaking server...</p>
+        </div>
+        <div class="queue-timer-box">
+          <span class="queue-timer-label">AUTO-AI IN</span>
+          <strong id="queue-timer" class="queue-timer-val">02:00</strong>
+        </div>
+      </div>
+
+      <div class="queue-progress-track">
+        <div id="queue-progress-bar" class="queue-progress-fill"></div>
+      </div>
+
+      <div class="queue-meta-row">
+        <span id="queue-count-pill" class="queue-pill">PLAYERS: 1 / 7</span>
+        <span id="queue-ws-pill" class="queue-pill offline">WS: CONNECTING</span>
+      </div>
+
+      <div id="queue-slots" class="queue-slots-grid"></div>
+
+      <div class="queue-config-row">
+        <label class="queue-field">
+          <span>CALLSIGN</span>
+          <input id="queue-callsign-input" type="text" maxlength="14" placeholder="OPERATOR" />
+        </label>
+        <label class="queue-field ws-field">
+          <span>WEBSOCKET SERVER URL</span>
+          <div class="queue-ws-input-wrap">
+            <input id="queue-ws-url-input" type="text" placeholder="wss://your-ws-server.example.com" />
+            <button id="btn-queue-reconnect" type="button" class="secondary-btn queue-mini-btn">APPLY</button>
+          </div>
+        </label>
+      </div>
+
+      <div class="queue-actions">
+        <button id="btn-queue-start-ai" type="button" class="primary-btn">PLAY WITH AI NOW</button>
+        <button id="btn-queue-cancel" type="button" class="secondary-btn">CANCEL QUEUE</button>
+      </div>
+    </div>
   </div>
 
   <!-- Match End Summary Modal -->

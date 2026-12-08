@@ -117,7 +117,8 @@ export class HUDController {
       autoFire: true
     };
 
-    // Pre-create 3 alive indicator dots per team
+    // Pre-create alive indicator dots per team (3v3 default, dynamically resized for 4v4 online)
+    this.teamSize = 3;
     this.ctDots = this._initAliveDots(this.aliveCTEl, 3);
     this.tDots = this._initAliveDots(this.aliveTEl, 3);
 
@@ -126,6 +127,16 @@ export class HUDController {
     this.buyOverlayEl?.addEventListener('click', (e) => {
       if (e.target === this.buyOverlayEl) this.closeBuyMenu();
     });
+  }
+
+  setTeamSize(size = 3) {
+    const clamped = Math.max(1, Math.min(5, Number(size) || 3));
+    if (clamped === this.teamSize && this.ctDots.length === clamped) return;
+    this.teamSize = clamped;
+    this.lastAliveCT = -1;
+    this.lastAliveT = -1;
+    this.ctDots = this._initAliveDots(this.aliveCTEl, clamped);
+    this.tDots = this._initAliveDots(this.aliveTEl, clamped);
   }
 
   _initAliveDots(container, count) {

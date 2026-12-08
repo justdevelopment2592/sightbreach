@@ -6,6 +6,14 @@ import { SoundEngine } from './game/audio.js';
 import { AdAndProfileManager } from './game/adManager.js';
 import { HUDController } from './ui/hud.js';
 import { StrikeOpsEngine } from './game/engine.js';
+import {
+  MultiplayerClient,
+  MAX_QUEUE_PLAYERS,
+  QUEUE_TIMEOUT_SEC,
+  getDefaultWsUrl,
+  getSavedCallsign,
+  saveCallsign
+} from './net/multiplayer.js';
 
 function toHexColor(num) {
   return `#${Number(num).toString(16).padStart(6, '0')}`;
@@ -28,6 +36,19 @@ function initApp() {
   const btnWatchAdCoins = document.getElementById('btn-watch-ad-coins');
   const btnPlay = document.getElementById('btn-play');
   const btnPlayHero = document.getElementById('btn-play-hero');
+  const btnPlayAi = document.getElementById('btn-play-ai');
+  const queueOverlay = document.getElementById('queue-overlay');
+  const queueStatusTextEl = document.getElementById('queue-status-text');
+  const queueTimerEl = document.getElementById('queue-timer');
+  const queueProgressBarEl = document.getElementById('queue-progress-bar');
+  const queueCountPillEl = document.getElementById('queue-count-pill');
+  const queueWsPillEl = document.getElementById('queue-ws-pill');
+  const queueSlotsEl = document.getElementById('queue-slots');
+  const queueCallsignInput = document.getElementById('queue-callsign-input');
+  const queueWsUrlInput = document.getElementById('queue-ws-url-input');
+  const btnQueueReconnect = document.getElementById('btn-queue-reconnect');
+  const btnQueueStartAi = document.getElementById('btn-queue-start-ai');
+  const btnQueueCancel = document.getElementById('btn-queue-cancel');
   const heroTitleEl = document.getElementById('hero-title');
   const heroRoleSubEl = document.getElementById('hero-role-sub');
   const heroDescEl = document.getElementById('hero-desc');
@@ -63,6 +84,7 @@ function initApp() {
   // Instantiate core subsystems
   const sound = new SoundEngine();
   const adManager = new AdAndProfileManager();
+  const multiplayer = new MultiplayerClient();
   const world = new WorldRenderer(canvas);
   const hud = new HUDController();
   const engine = new StrikeOpsEngine({
@@ -71,7 +93,8 @@ function initApp() {
     hud,
     sound,
     adManager,
-    world
+    world,
+    multiplayer
   });
 
   // Bind virtual touch controls & HUD action triggers
@@ -284,16 +307,145 @@ function initApp() {
     watchingAd = false;
   });
 
-  // Deploy match from Top Center PLAY or Left Hero JOIN THE FIGHT
-  const deployMatch = () => {
+  // Format MM:SS helper for 2-minute queue timer
+  const formatQueueTime = (sec) => {
+    const s = Math.max(0, Math.ceil(Number(sec) || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  };
+
+  if (queueCallsignInput) queueCallsignInput.value = getSavedCallsign();
+  if (queueWsUrlInput) queueWsUrlInput.value = getDefaultWsUrl();
+
+  const renderQueueModal = (state) => {
+    const count = state?.count ?? 1;
+    const maxPlayers = state?.maxPlayers ?? MAX_QUEUE_PLAYERS;
+    const remainingSec = state?.remainingSec ?? QUEUE_TIMEOUT_SEC;
+    const totalSec = Math.max(1, state?.totalSec ?? QUEUE_TIMEOUT_SEC);
+    const players = Array.isArray(state?.players) ? state.players : [];
+
+    if (queueStatusTextEl) {
+      queueStatusTextEl.textContent = state?.status || 'Searching for players...';
+    }
+    if (queueTimerEl) {
+      queueTimerEl.textContent = formatQueueTime(remainingSec);
+      queueTimerEl.classList.toggle('urgent', remainingSec <= 15);
+    }
+    if (queueProgressBarEl) {
+      const pct = Math.max(0, Math.min(100, ((totalSec - remainingSec) / totalSec) * 100));
+      queueProgressBarEl.style.width = `${pct.toFixed(1)}%`;
+    }
+    if (queueCountPillEl) {
+      queueCountPillEl.textContent = `PLAYERS: ${count} / ${maxPlayers}`;
+    }
+    if (queueWsPillEl) {
+      const conn = Boolean(state?.serverConnected);
+      queueWsPillEl.textContent = conn ? 'WS: CONNECTED' : 'WS: OFFLINE (AUTO-AI AT 00:00)';
+      queueWsPillEl.classList.toggle('online', conn);
+      queueWsPillEl.classList.toggle('offline', !conn);
+    }
+    if (queueSlotsEl) {
+      queueSlotsEl.innerHTML = '';
+      for (let i = 0; i < maxPlayers; i++) {
+        const p = players[i];
+        const slot = document.createElement('div');
+        if (p) {
+          const roleDef = AGENT_ROLE_LIST.find((r) => r.id === p.role) || AGENT_ROLE_LIST[0];
+          const sideLabel = p.preferredTeam === 'T' ? 'PH' : 'VG';
+          slot.className = 'queue-slot filled';
+          slot.style.setProperty('--slot-color', roleDef.colorCss);
+          slot.innerHTML = `
+            <span class="q-slot-idx">#${i + 1}</span>
+            <strong class="q-slot-name">${p.callsign}</strong>
+            <span class="q-slot-meta">${roleDef.role} • ${sideLabel}</span>
+          `;
+        } else {
+          slot.className = 'queue-slot empty';
+          slot.innerHTML = `
+            <span class="q-slot-idx">#${i + 1}</span>
+            <strong class="q-slot-name">WAITING...</strong>
+            <span class="q-slot-meta">OPEN SLOT</span>
+          `;
+        }
+        queueSlotsEl.appendChild(slot);
+      }
+    }
+  };
+
+  // Start Solo AI match directly (or after 2-minute queue timeout)
+  const deploySoloAI = (bannerNote = null) => {
     sound.unlock();
+    multiplayer.cancelQueue(true);
+    queueOverlay?.classList.add('hidden');
     menuOverlay?.classList.add('hidden');
     matchEndOverlay?.classList.add('hidden');
     engine.applyPlayerSkin(adManager.profile.activeSkin);
     engine.startMatch(selectedTeam, adManager.profile.agentRole || 'duelist');
+    if (bannerNote) {
+      hud.showBanner('AI MATCH STARTED', bannerNote, 2600);
+    }
   };
-  btnPlay?.addEventListener('click', deployMatch);
-  btnPlayHero?.addEventListener('click', deployMatch);
+
+  // Start Online WebSocket Matchmaking Queue (up to 7 players, 2-min auto-AI fallback)
+  const enterOnlineQueue = () => {
+    sound.unlock();
+    matchEndOverlay?.classList.add('hidden');
+    queueOverlay?.classList.remove('hidden');
+    const callsign = saveCallsign(queueCallsignInput?.value || getSavedCallsign());
+    if (queueCallsignInput) queueCallsignInput.value = callsign;
+    if (queueWsUrlInput && queueWsUrlInput.value.trim()) {
+      multiplayer.setServerUrl(queueWsUrlInput.value.trim());
+    }
+    multiplayer.joinQueue({
+      callsign,
+      role: adManager.profile.agentRole || 'duelist',
+      preferredTeam: selectedTeam,
+      skinId: adManager.profile.activeSkin || 'matte'
+    });
+  };
+
+  multiplayer.onQueueUpdate = (state) => renderQueueModal(state);
+
+  multiplayer.onMatchStart = (matchConfig) => {
+    sound.unlock();
+    sound.playChime(true);
+    queueOverlay?.classList.add('hidden');
+    menuOverlay?.classList.add('hidden');
+    matchEndOverlay?.classList.add('hidden');
+    engine.applyPlayerSkin(adManager.profile.activeSkin);
+    engine.startOnlineMatch(matchConfig);
+  };
+
+  multiplayer.onAutoStartAI = ({ reason, message }) => {
+    const note =
+      reason === 'NO_PLAYERS_FOUND'
+        ? 'NO OTHER PLAYERS IN 2:00 — AI SQUADS DEPLOYED'
+        : message || 'AI SQUADS DEPLOYED';
+    deploySoloAI(note);
+  };
+
+  btnPlay?.addEventListener('click', enterOnlineQueue);
+  btnPlayHero?.addEventListener('click', enterOnlineQueue);
+  btnPlayAi?.addEventListener('click', () => deploySoloAI());
+
+  btnQueueStartAi?.addEventListener('click', () => {
+    multiplayer.forceStartWithAI('MANUAL_AI');
+  });
+
+  btnQueueCancel?.addEventListener('click', () => {
+    multiplayer.cancelQueue(true);
+    queueOverlay?.classList.add('hidden');
+  });
+
+  btnQueueReconnect?.addEventListener('click', () => {
+    if (queueCallsignInput) saveCallsign(queueCallsignInput.value);
+    if (queueWsUrlInput) {
+      const updated = multiplayer.setServerUrl(queueWsUrlInput.value);
+      queueWsUrlInput.value = updated;
+    }
+    enterOnlineQueue();
+  });
 
   // Mute / Unmute SFX button
   btnMute?.addEventListener('click', () => {

@@ -107,11 +107,15 @@ export function extractMapData() {
     z: list.reduce((s, p) => s + p.z, 0) / list.length
   });
 
-  const pickSpawns = (list) => [
-    list[0],
-    list[Math.floor(list.length / 2)],
-    list[list.length - 1]
-  ];
+  const pickSpawns = (list) => {
+    if (list.length <= 4) return list.slice();
+    return [
+      list[0],
+      list[Math.floor((list.length - 1) * 0.33)],
+      list[Math.floor((list.length - 1) * 0.66)],
+      list[list.length - 1]
+    ];
+  };
 
   return {
     ctSpawns: pickSpawns(ctSpawns),

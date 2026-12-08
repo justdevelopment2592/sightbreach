@@ -4511,3 +4511,289 @@ body.touch-mode .hud-chip {
     height: 90px;
   }
 }
+
+/* ==========================================================================
+   WebSocket Online Matchmaking Queue Modal (Up to 7 Players + 2-Min Auto-AI)
+   ========================================================================== */
+.val-ai-btn {
+  padding: 11px 18px;
+  border: 1px solid rgba(236, 232, 225, 0.34);
+  background: rgba(15, 25, 35, 0.78);
+  color: var(--val-cream);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+  clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.val-ai-btn:hover {
+  border-color: var(--val-cyan);
+  background: rgba(0, 229, 255, 0.14);
+  color: #ffffff;
+}
+
+.queue-card {
+  max-width: 680px;
+  border-color: rgba(255, 70, 85, 0.45);
+}
+
+.queue-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+
+.queue-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  margin-bottom: 5px;
+  background: rgba(255, 70, 85, 0.22);
+  border: 1px solid rgba(255, 70, 85, 0.6);
+  color: #fda4af;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+}
+
+.queue-head h2 {
+  font-size: 26px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  line-height: 1.05;
+}
+
+.queue-timer-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 8px 14px;
+  background: rgba(9, 13, 20, 0.85);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.queue-timer-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #fcd34d;
+}
+
+.queue-timer-val {
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 900;
+  line-height: 1.05;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.queue-timer-val.urgent {
+  color: var(--val-red);
+}
+
+.queue-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+
+.queue-progress-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, var(--val-cyan), var(--val-red));
+  transition: width 0.35s linear;
+}
+
+.queue-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.queue-pill {
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(236, 232, 225, 0.18);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #f1f5f9;
+}
+
+.queue-pill.online {
+  border-color: rgba(16, 185, 129, 0.6);
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.queue-pill.offline {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+}
+
+.queue-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.queue-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(9, 13, 20, 0.65);
+}
+
+.queue-slot.filled {
+  border-color: var(--slot-color, var(--val-cyan));
+  background: linear-gradient(155deg, color-mix(in srgb, var(--slot-color, #00e5ff) 18%, transparent), rgba(11, 16, 24, 0.9));
+}
+
+.queue-slot.empty {
+  opacity: 0.56;
+  border-style: dashed;
+}
+
+.q-slot-idx {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.q-slot-name {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.q-slot-meta {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+}
+
+.queue-config-row {
+  display: grid;
+  grid-template-columns: 0.85fr 1.65fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.queue-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.queue-field span {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #94a3b8;
+}
+
+.queue-field input {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(9, 13, 20, 0.88);
+  color: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  outline: none;
+}
+
+.queue-field input:focus {
+  border-color: var(--val-cyan);
+}
+
+.queue-ws-input-wrap {
+  display: flex;
+  gap: 6px;
+}
+
+.queue-mini-btn {
+  padding: 7px 12px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.queue-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+@media (max-width: 680px) {
+  .queue-slots-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .queue-config-row {
+    grid-template-columns: 1fr;
+  }
+  .queue-actions {
+    grid-template-columns: 1fr;
+  }
+  .val-ai-btn {
+    width: 100%;
+    padding: 10px 14px;
+    font-size: 14px;
+  }
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  .queue-card {
+    padding: 12px 16px;
+  }
+  .queue-head {
+    margin-bottom: 8px;
+  }
+  .queue-head h2 {
+    font-size: 20px;
+  }
+  .queue-timer-val {
+    font-size: 20px;
+  }
+  .queue-slots-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+    margin-bottom: 8px;
+  }
+  .queue-slot {
+    padding: 5px 7px;
+  }
+  .queue-config-row {
+    margin-bottom: 8px;
+  }
+  .val-ai-btn {
+    padding: 6px 12px;
+    font-size: 12.5px;
+  }
+}

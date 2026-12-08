@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: sightbreach-ws
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server/index.js
+    healthCheckPath: /health
+    envVars:
+      - key: MAX_QUEUE_PLAYERS
+        value: "7"
+      - key: QUEUE_TIMEOUT_MS
+        value: "120000"

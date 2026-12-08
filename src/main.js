@@ -12,7 +12,8 @@ import {
   QUEUE_TIMEOUT_SEC,
   getDefaultWsUrl,
   getSavedCallsign,
-  saveCallsign
+  saveCallsign,
+  warmupMatchmakingServer
 } from './net/multiplayer.js';
 
 function toHexColor(num) {
@@ -317,6 +318,8 @@ function initApp() {
 
   if (queueCallsignInput) queueCallsignInput.value = getSavedCallsign();
   if (queueWsUrlInput) queueWsUrlInput.value = getDefaultWsUrl();
+  // Wake Render free WebSocket instance in background so queueing connects fast
+  warmupMatchmakingServer();
 
   const renderQueueModal = (state) => {
     const count = state?.count ?? 1;
@@ -353,10 +356,11 @@ function initApp() {
         if (p) {
           const roleDef = AGENT_ROLE_LIST.find((r) => r.id === p.role) || AGENT_ROLE_LIST[0];
           const sideLabel = p.preferredTeam === 'T' ? 'PH' : 'VG';
-          slot.className = 'queue-slot filled';
+          const isMe = Boolean(multiplayer.playerId && p.playerId === multiplayer.playerId);
+          slot.className = `queue-slot filled${isMe ? ' is-you' : ''}`;
           slot.style.setProperty('--slot-color', roleDef.colorCss);
           slot.innerHTML = `
-            <span class="q-slot-idx">#${i + 1}</span>
+            <span class="q-slot-idx">#${i + 1}${isMe ? ' • YOU' : ''}</span>
             <strong class="q-slot-name">${p.callsign}</strong>
             <span class="q-slot-meta">${roleDef.role} • ${sideLabel}</span>
           `;

@@ -4670,6 +4670,15 @@ body.touch-mode .hud-chip {
   background: linear-gradient(155deg, color-mix(in srgb, var(--slot-color, #00e5ff) 18%, transparent), rgba(11, 16, 24, 0.9));
 }
 
+.queue-slot.is-you {
+  box-shadow: 0 0 14px rgba(0, 229, 255, 0.35);
+}
+
+.queue-slot.is-you .q-slot-idx {
+  color: var(--val-cyan);
+  font-weight: 800;
+}
+
 .queue-slot.empty {
   opacity: 0.56;
   border-style: dashed;

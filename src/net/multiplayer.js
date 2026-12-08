@@ -1,5 +1,6 @@
 const STORAGE_WS_KEY = 'sightbreach_ws_url';
 const STORAGE_CALLSIGN_KEY = 'sightbreach_callsign';
+export const DEFAULT_PROD_WS_URL = 'wss://sightbreach-ws.onrender.com';
 export const MAX_QUEUE_PLAYERS = 7;
 export const QUEUE_TIMEOUT_SEC = 120; // 2 minutes
 
@@ -28,7 +29,13 @@ export function getDefaultWsUrl() {
   try {
     const saved = localStorage.getItem(STORAGE_WS_KEY);
     if (saved && /^wss?:\/\//i.test(saved.trim())) {
-      return saved.trim();
+      const trimmed = saved.trim();
+      // Auto-migrate previous placeholder URL to live Render WebSocket server
+      if (trimmed === 'wss://ws.sightbreach.just-developer.online') {
+        localStorage.setItem(STORAGE_WS_KEY, DEFAULT_PROD_WS_URL);
+        return DEFAULT_PROD_WS_URL;
+      }
+      return trimmed;
     }
   } catch {
     // Ignore
@@ -42,7 +49,18 @@ export function getDefaultWsUrl() {
   if (isLocalHostname(host)) {
     return `ws://${host}:8787`;
   }
-  return `wss://ws.${host}`;
+  return DEFAULT_PROD_WS_URL;
+}
+
+export function warmupMatchmakingServer() {
+  try {
+    if (!navigator.onLine) return;
+    const wsUrl = getDefaultWsUrl();
+    const healthUrl = wsUrl.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:').replace(/\/$/, '') + '/health';
+    fetch(healthUrl, { mode: 'cors', cache: 'no-store' }).catch(() => {});
+  } catch {
+    // Ignore warm-up errors when offline
+  }
 }
 
 export function saveWsUrl(url) {
@@ -235,7 +253,7 @@ export class MultiplayerClient {
           // Ignore
         }
       }
-    }, 4500);
+    }, 18000);
 
     ws.addEventListener('open', () => {
       if (this.ws !== ws) return;

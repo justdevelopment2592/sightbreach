@@ -5876,10 +5876,84 @@ body.fps-mode .touch-ads-btn.active {
    - Layer 2 Outer Ring (concentric arc): GUN, FRAG, SPIKE, RLD, JUMP
    - Zero overlap: Weapon Panel sits cleanly beside Vitals at bottom-left-center
    ========================================================================== */
-body.touch-mode .weapon-panel {
-  left: max(240px, calc(240px + env(safe-area-inset-left, 0px)));
+/* Move HP / AR / Cash Vitals to sleek Top-Center pill directly under Scoreboard (zero overlap!) */
+body.touch-mode .vitals-panel {
+  position: absolute;
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  bottom: auto;
+  left: 50%;
   right: auto;
-  transform: none;
+  transform: translateX(-50%);
+  width: auto;
+  max-width: min(460px, 72vw);
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 12px;
+  border-radius: 9px;
+  background: rgba(10, 15, 24, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 19;
+}
+
+body.touch-mode .vitals-panel .cash-row {
+  margin: 0;
+  padding: 0 0 0 10px;
+  border: none;
+  border-left: 1px solid rgba(148, 163, 184, 0.26);
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+body.touch-mode .vitals-panel .cash-label {
+  display: none;
+}
+
+body.touch-mode .vitals-panel .cash-val {
+  font-size: 13px;
+}
+
+body.touch-mode .vitals-panel .stat-bars {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+body.touch-mode .vitals-panel .stat-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+body.touch-mode .vitals-panel .bar-bg {
+  width: 68px;
+  height: 7px;
+  flex: none;
+}
+
+body.touch-mode .vitals-panel .stat-icon {
+  font-size: 11px;
+  width: auto;
+}
+
+body.touch-mode .vitals-panel .stat-num {
+  font-size: 13px;
+  width: auto;
+  min-width: 24px;
+}
+
+body.touch-mode .ally-detonate-indicator {
+  top: calc(102px + env(safe-area-inset-top, 0px));
+}
+
+body.touch-mode .weapon-panel {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
   bottom: max(14px, env(safe-area-inset-bottom, 0px));
   z-index: 19;
 }
@@ -5966,26 +6040,26 @@ body.touch-mode .ability-card .ability-cd {
   font-size: 16px;
 }
 
-/* BIG iPad / Tablet Left Movement Joystick */
+/* HUGE Open Bottom-Left Movement Joystick Zone on iPad / Tablet (Vitals moved cleanly to top!) */
 body.touch-mode .joystick-zone.left {
-  left: max(28px, env(safe-area-inset-left, 0px));
-  bottom: calc(134px + env(safe-area-inset-bottom, 0px));
-  width: 176px;
-  height: 176px;
+  left: max(16px, env(safe-area-inset-left, 0px));
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  width: 248px;
+  height: 236px;
   z-index: 20;
 }
 
 body.touch-mode .joystick-zone.left .joystick-base {
-  width: 146px;
-  height: 146px;
+  width: 156px;
+  height: 156px;
   border-width: 2.5px;
-  border-color: rgba(148, 163, 184, 0.55);
-  background: rgba(10, 15, 25, 0.52);
+  border-color: rgba(148, 163, 184, 0.58);
+  background: rgba(10, 15, 25, 0.48);
 }
 
 body.touch-mode .joystick-zone.left .joystick-knob {
-  width: 64px;
-  height: 64px;
+  width: 68px;
+  height: 68px;
   border-width: 2px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), 0 0 14px rgba(56, 189, 248, 0.35);
 }
@@ -6092,6 +6166,27 @@ body.touch-mode .touch-btn.accent {
 
 /* Compact Phone Portrait Scaling — Proportional 2-Layer Radial Arc above Weapon Panel */
 @media (max-width: 680px), (pointer: coarse) and (orientation: portrait) and (max-width: 820px) {
+  body.touch-mode .vitals-panel {
+    top: calc(54px + env(safe-area-inset-top, 0px));
+    max-width: 92vw;
+    padding: 4px 8px;
+    gap: 8px;
+  }
+  body.touch-mode .vitals-panel .stat-bars {
+    gap: 7px;
+  }
+  body.touch-mode .vitals-panel .bar-bg {
+    width: 44px;
+    height: 6px;
+  }
+  body.touch-mode .vitals-panel .stat-icon,
+  body.touch-mode .vitals-panel .stat-num,
+  body.touch-mode .vitals-panel .cash-val {
+    font-size: 11px;
+  }
+  body.touch-mode .ally-detonate-indicator {
+    top: calc(88px + env(safe-area-inset-top, 0px));
+  }
   body.touch-mode .weapon-panel {
     left: auto;
     right: max(10px, env(safe-area-inset-right, 0px));
@@ -6100,18 +6195,18 @@ body.touch-mode .touch-btn.accent {
     padding: 5px 8px;
   }
   body.touch-mode .joystick-zone.left {
-    left: max(10px, env(safe-area-inset-left, 0px));
-    bottom: calc(108px + env(safe-area-inset-bottom, 0px));
-    width: 140px;
-    height: 140px;
+    left: max(6px, env(safe-area-inset-left, 0px));
+    bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    width: 184px;
+    height: 190px;
   }
   body.touch-mode .joystick-zone.left .joystick-base {
-    width: 118px;
-    height: 118px;
+    width: 124px;
+    height: 124px;
   }
   body.touch-mode .joystick-zone.left .joystick-knob {
-    width: 52px;
-    height: 52px;
+    width: 54px;
+    height: 54px;
   }
   body.touch-mode.fps-mode .touch-fire-btn {
     right: calc(14px + env(safe-area-inset-right, 0px));
@@ -6181,26 +6276,43 @@ body.touch-mode .touch-btn.accent {
 
 /* Compact Phone Landscape Scaling (e.g. S24 Ultra landscape ~412px height) — 2-Layer Radial Arc */
 @media (max-height: 540px) and (orientation: landscape) {
+  body.touch-mode .vitals-panel {
+    top: calc(48px + env(safe-area-inset-top, 0px));
+    padding: 3px 10px;
+    gap: 8px;
+  }
+  body.touch-mode .vitals-panel .bar-bg {
+    width: 50px;
+    height: 6px;
+  }
+  body.touch-mode .vitals-panel .stat-icon,
+  body.touch-mode .vitals-panel .stat-num,
+  body.touch-mode .vitals-panel .cash-val {
+    font-size: 11px;
+  }
+  body.touch-mode .ally-detonate-indicator {
+    top: calc(80px + env(safe-area-inset-top, 0px));
+  }
   body.touch-mode .weapon-panel {
-    left: max(206px, calc(206px + env(safe-area-inset-left, 0px)));
+    left: 50%;
     right: auto;
-    transform: none;
+    transform: translateX(-50%);
     bottom: max(6px, env(safe-area-inset-bottom, 0px));
     padding: 4px 10px;
   }
   body.touch-mode .joystick-zone.left {
-    left: max(18px, env(safe-area-inset-left, 0px));
-    bottom: calc(92px + env(safe-area-inset-bottom, 0px));
-    width: 138px;
-    height: 138px;
+    left: max(10px, env(safe-area-inset-left, 0px));
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    width: 198px;
+    height: 186px;
   }
   body.touch-mode .joystick-zone.left .joystick-base {
-    width: 116px;
-    height: 116px;
+    width: 122px;
+    height: 122px;
   }
   body.touch-mode .joystick-zone.left .joystick-knob {
-    width: 50px;
-    height: 50px;
+    width: 52px;
+    height: 52px;
   }
   body.touch-mode.fps-mode .touch-fire-btn {
     right: calc(14px + env(safe-area-inset-right, 0px));

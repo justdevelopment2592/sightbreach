@@ -22,6 +22,8 @@ import { botBuyGear, updateBotAI } from './botAI.js';
 
 const ACTOR_RADIUS = 0.55;
 const BASE_MOVE_SPEED = 6.6;
+const JUMP_VELOCITY = 6.4;
+const GRAVITY = 19.2;
 const ROUNDS_TO_WIN = 5;
 const BUY_PHASE_DURATION = 4.5;
 const LIVE_BUY_WINDOW = 15.0;
@@ -32,8 +34,8 @@ const PLANT_DURATION = 2.5;
 const DEFUSE_DURATION = 3.0;
 const DEFUSE_RANGE = 2.6;
 const GRENADE_FUSE = 1.35;
-const GRENADE_RADIUS = 6.0;
-const GRENADE_MAX_DMG = 85;
+const GRENADE_RADIUS = 9.5;
+const GRENADE_MAX_DMG = 145;
 const MAX_GRENADES = 2;
 const STARTING_CASH = 4500;
 const MAX_CASH = 16000;
@@ -100,9 +102,9 @@ export class StrikeOpsEngine {
     this.roundTargetSite = 'A';
     this.teamStrategies = { CT: 'HOLD', T: 'PUSH_A' };
     this.teamIntel = { CT: null, T: null };
-    this.autoBuyPreset = this.adManager?.profile?.autoBuyPreset || 'rifles';
+    this.autoBuyPreset = this.adManager?.profile?.autoBuyPreset || 'pistol';
     this.playerRole = this.adManager?.profile?.agentRole || 'duelist';
-    this.autoAimEnabled = true;
+    this.autoAimEnabled = false;
     this.cameraMode = 'fps';
     this.fps = {
       pitch: 0,
@@ -143,8 +145,11 @@ export class StrikeOpsEngine {
     this.fpsCrosshairEl = document.getElementById('fps-crosshair');
     this.sniperScopeEl = document.getElementById('sniper-scope');
     this.damageVignetteEl = document.getElementById('damage-vignette');
+    this.detonateOverlayEl = document.getElementById('detonate-overlay');
     this._damageFlashAlpha = 0;
     this._damageHitDir = '';
+    this._detonateFlashAlpha = 0;
+    this._spikeDetonation = null;
     this.pointerLocked = false;
     this.mouse = {
       clientX: window.innerWidth * 0.5,
@@ -160,7 +165,7 @@ export class StrikeOpsEngine {
       aimX: 0,
       aimY: 0,
       aiming: false,
-      autoFire: true,
+      autoFire: false,
       active: Boolean('ontouchstart' in window || navigator.maxTouchPoints > 0)
     };
     this._lastTouchTs = 0;
@@ -215,6 +220,7 @@ export class StrikeOpsEngine {
           e.code === 'KeyR' ||
           e.code === 'KeyF' ||
           e.code === 'KeyQ' ||
+          e.code === 'KeyE' ||
           e.code === 'Space' ||
           e.code === 'KeyZ' ||
           e.code === 'KeyX' ||
@@ -266,8 +272,10 @@ export class StrikeOpsEngine {
         this.triggerGrenade();
       } else if (e.code === 'KeyQ') {
         this.triggerPlayerSkill('q');
-      } else if (e.code === 'Space') {
+      } else if (e.code === 'KeyE') {
         this.triggerPlayerSkill('space');
+      } else if (e.code === 'Space') {
+        this.triggerJump();
       } else if (e.code === 'KeyZ') {
         this.setAlliedStrategy('PUSH_A');
       } else if (e.code === 'KeyX') {
@@ -408,6 +416,23 @@ export class StrikeOpsEngine {
       this.canvas.addEventListener('contextmenu', (e) => {
         e.preventDefault();
       });
+
+      // Mouse wheel quick weapon swap (Primary <-> Pistol)
+      this._lastWheelSwapAt = 0;
+      this.canvas.addEventListener(
+        'wheel',
+        (e) => {
+          if (this.phase === 'MENU' || this.phase === 'MATCH_END') return;
+          if (this.hud?.isBuyMenuOpen()) return;
+          if (Math.abs(e.deltaY) < 4) return;
+          e.preventDefault();
+          const now = performance.now();
+          if (now - this._lastWheelSwapAt < 130) return;
+          this._lastWheelSwapAt = now;
+          this.swapWeapon();
+        },
+        { passive: false }
+      );
     }
 
     window.addEventListener('mouseup', (e) => {
@@ -527,13 +552,35 @@ export class StrikeOpsEngine {
 
     this.hud?.closeBuyMenu();
     this.hud?.showHUD(true);
+    this.fps.ads = false;
+    this.fps.pitch = 0;
     this.setCameraMode(this.cameraMode);
 
     if (this.net.isHost) {
       this.roundNumber = 0;
       this._startNextRound();
       this._broadcastNetSnapshot();
+      // Send rapid follow-up snapshots right after simultaneous launch so all clients sync on frame 1!
+      setTimeout(() => {
+        if (this.net.enabled && this.net.isHost) this._broadcastNetSnapshot();
+      }, 120);
+      setTimeout(() => {
+        if (this.net.enabled && this.net.isHost) this._broadcastNetSnapshot();
+      }, 350);
     } else {
+      // Immediately place all actors at deterministic team spawns so both players see each other on frame 1!
+      for (const actor of this.actors) {
+        const spawns = actor.team === 'CT' ? this.mapData.ctSpawns : this.mapData.tSpawns;
+        const sp = spawns[actor.slotIndex % spawns.length];
+        actor.x = sp.x;
+        actor.z = sp.z;
+        actor._netX = sp.x;
+        actor._netZ = sp.z;
+        actor.angle = actor.team === 'CT' ? -Math.PI * 0.5 : Math.PI * 0.5;
+        actor._netAngle = actor.angle;
+        actor._isEnemy = actor.team !== this.playerTeam;
+        this.world?.syncActor(actor, !(this.cameraMode === 'fps' && actor.isPlayer), 0.016, true);
+      }
       this.phase = 'BUY_PHASE';
       this.phaseTimer = BUY_PHASE_DURATION;
       this.hud?.showBanner(
@@ -557,13 +604,9 @@ export class StrikeOpsEngine {
   }
 
   toggleAutoAim() {
-    this.autoAimEnabled = !this.autoAimEnabled;
-    this.hud?.showBanner(
-      this.autoAimEnabled ? 'AUTO-AIM ON' : 'AUTO-AIM OFF',
-      this.autoAimEnabled ? 'LOCKS & FIRES ON ENEMIES IN GUN RANGE' : 'MANUAL AIM MODE',
-      1300
-    );
-    return this.autoAimEnabled;
+    // Auto-aim permanently disabled for pure skill-based gunplay
+    this.autoAimEnabled = false;
+    return false;
   }
 
   setCameraMode(mode) {
@@ -638,7 +681,7 @@ export class StrikeOpsEngine {
     if (typeof this.canvas.requestPointerLock === 'function') {
       try {
         const res = this.canvas.requestPointerLock();
-        if (res && typeof res.catch === 'function') res.catch(() => {});
+        if (res && typeof res.catch === 'function') res.catch(() => { });
       } catch {
         // Ignore if browser rejects lock outside direct gesture
       }
@@ -779,8 +822,12 @@ export class StrikeOpsEngine {
     const currentPrimary = p.weapons.primary ? p.weapons.primary.id : null;
     const topTargetId = primaryOrder[0] || null;
 
-    // 1. Primary weapon purchase (skip if we already hold the preferred weapon)
-    if (primaryOrder.length > 0 && currentPrimary !== topTargetId) {
+    // 1. Primary weapon purchase (skip if we already hold the preferred weapon or preset is Pistol-only)
+    if (preset.id === 'pistol') {
+      if (p.activeSlot !== 'secondary') {
+        this.switchSlot('secondary');
+      }
+    } else if (primaryOrder.length > 0 && currentPrimary !== topTargetId) {
       for (let i = 0; i < primaryOrder.length; i++) {
         const wid = primaryOrder[i];
         if (currentPrimary === wid) break;
@@ -921,6 +968,7 @@ export class StrikeOpsEngine {
     p.activeSlot = 'primary';
     p.reloading = false;
     p.reloadTimer = 0;
+    p.recoilBloom = 0;
 
     this.world?.updateActorWeapon(p, def.id, p.skinColor);
     p._renderedWeaponId = def.id;
@@ -1029,6 +1077,70 @@ export class StrikeOpsEngine {
     this.interactHeld = Boolean(held);
   }
 
+  triggerJump() {
+    const p = this.player;
+    if (!p || !p.alive) return false;
+    if (this.hud?.isBuyMenuOpen()) return false;
+    if (
+      this.phase !== 'BUY_PHASE' &&
+      this.phase !== 'LIVE' &&
+      this.phase !== 'BOMB_PLANTED' &&
+      this.phase !== 'ROUND_END'
+    ) {
+      return false;
+    }
+    const jumped = this._tryJump(p);
+    if (jumped && this.net.enabled && !this.net.isHost) {
+      this._pendingNetJump = true;
+    }
+    return jumped;
+  }
+
+  _tryJump(actor) {
+    if (!actor || !actor.alive) return false;
+    if ((actor.y || 0) > 0.04 || Math.abs(actor.vy || 0) > 0.05) return false;
+    actor.vy = JUMP_VELOCITY;
+    actor.grounded = false;
+    this.world?.spawnStepDust(actor.x, actor.z);
+    if (actor.isPlayer) {
+      this.sound?.playJump?.();
+    }
+    return true;
+  }
+
+  _updateActorJumpPhysics(actor, dt) {
+    if (!actor || !actor.alive) return;
+    if ((actor.y || 0) > 0 || (actor.vy || 0) > 0) {
+      actor.y = (actor.y || 0) + (actor.vy || 0) * dt;
+      actor.vy = (actor.vy || 0) - GRAVITY * dt;
+      if (actor.y <= 0) {
+        actor.y = 0;
+        actor.vy = 0;
+        actor.grounded = true;
+        this.world?.spawnStepDust(actor.x, actor.z);
+        if (actor.isPlayer) {
+          this.world?.triggerFPSLandDip?.(0.11);
+          this.sound?.playLand?.(0.24);
+        }
+      } else {
+        actor.grounded = false;
+      }
+    } else {
+      actor.y = 0;
+      actor.vy = 0;
+      actor.grounded = true;
+    }
+  }
+
+  swapWeapon() {
+    const p = this.player;
+    if (!p || !p.alive) return false;
+    if (!p.weapons.primary) return false;
+    const nextSlot = p.activeSlot === 'primary' ? 'secondary' : 'primary';
+    this.switchSlot(nextSlot);
+    return true;
+  }
+
   switchSlot(slot) {
     const p = this.player;
     if (!p || !p.alive) return;
@@ -1043,8 +1155,12 @@ export class StrikeOpsEngine {
     p.activeSlot = slot;
     p.reloading = false;
     p.reloadTimer = 0;
+    p.recoilBloom = 0;
+    this.fps.ads = false;
     const wid = this._getActiveWeaponId(p);
     this.world?.updateActorWeapon(p, wid, p.skinColor);
+    this.world?.triggerFPSSwap?.();
+    this.sound?.playWeaponSwap?.();
     p._renderedWeaponId = wid;
     if (this.net.enabled && !this.net.isHost) {
       this.mp?.sendPlayerAction({ kind: 'switch_slot', slot });
@@ -1085,6 +1201,10 @@ export class StrikeOpsEngine {
     this.spottedEnemies.clear();
     this.bomb = this._createFreshBombState();
     this.world?.setBombPlanted(false, 0, 0, 0);
+    this.world?.clearSpikeDetonations?.();
+    this._spikeDetonation = null;
+    this._detonateFlashAlpha = 0;
+    this._updateDetonateOverlay(0);
     this._updateFlashOverlay(0);
     this._damageFlashAlpha = 0;
     this._updateDamageOverlay(0);
@@ -1101,11 +1221,11 @@ export class StrikeOpsEngine {
         team === this.playerTeam
           ? [this.playerRole, otherRoles[0], otherRoles[1], otherRoles[2] || ROLE_ORDER[0]]
           : [
-              ROLE_ORDER[0],
-              ROLE_ORDER[1],
-              ROLE_ORDER[2],
-              ROLE_ORDER[3]
-            ];
+            ROLE_ORDER[0],
+            ROLE_ORDER[1],
+            ROLE_ORDER[2],
+            ROLE_ORDER[3]
+          ];
 
       for (let slotIndex = 0; slotIndex < teamSize; slotIndex++) {
         const actorId = `${team}_${slotIndex}`;
@@ -1145,10 +1265,14 @@ export class StrikeOpsEngine {
           isRemoteHuman,
           agentRole,
           x: 0,
+          y: 0,
           z: 0,
           vx: 0,
+          vy: 0,
           vz: 0,
+          grounded: true,
           _netX: 0,
+          _netY: 0,
           _netZ: 0,
           _netAngle: team === 'CT' ? -Math.PI * 0.5 : Math.PI * 0.5,
           _hasNetPos: false,
@@ -1249,6 +1373,10 @@ export class StrikeOpsEngine {
     this.bomb = this._createFreshBombState();
     this._roundTotalKills = 0;
     this.world?.setBombPlanted(false, 0, 0, 0);
+    this.world?.clearSpikeDetonations?.();
+    this._spikeDetonation = null;
+    this._detonateFlashAlpha = 0;
+    this._updateDetonateOverlay(0);
     this.hud?.setActionPrompt(false, '', 0);
     this.hud?.hideKillBanner?.();
     this._updateFlashOverlay(0);
@@ -1264,15 +1392,19 @@ export class StrikeOpsEngine {
       const survivedLastRound = this.roundNumber > 1 && actor.alive;
 
       actor.x = sp.x;
+      actor.y = 0;
       actor.z = sp.z;
       actor.vx = 0;
+      actor.vy = 0;
       actor.vz = 0;
+      actor.grounded = true;
       actor.angle = actor.team === 'CT' ? -Math.PI * 0.5 : Math.PI * 0.5;
       actor.alive = true;
       actor.hp = actor.maxHp;
       actor.fireCooldown = 0;
       actor.reloadTimer = 0;
       actor.reloading = false;
+      actor.recoilBloom = 0;
       actor.stepTimer = 0;
       actor.hasBomb = false;
       actor.roundKills = 0;
@@ -1500,6 +1632,7 @@ export class StrikeOpsEngine {
     this._updateTurrets(dt);
     this._updateFlashOverlay(this.player?.alive ? this.player.blindTimer : 0);
     this._updateDamageOverlay(dt);
+    this._updateSpikeDetonation(dt);
 
     // Auto-close buy menu if buy window expired
     if (this.hud?.isBuyMenuOpen() && !this._canPlayerBuy()) {
@@ -1570,7 +1703,8 @@ export class StrikeOpsEngine {
         true,
         this.bomb.x,
         this.bomb.z,
-        this.bomb.pulsePhase
+        this.bomb.pulsePhase,
+        1 - tNorm
       );
 
       if (this.bomb.timer <= 0) {
@@ -1594,6 +1728,11 @@ export class StrikeOpsEngine {
     if (actor.fireCooldown > 0) {
       actor.fireCooldown = Math.max(0, actor.fireCooldown - dt);
     }
+    if (actor.recoilBloom > 0) {
+      actor.recoilBloom *= Math.exp(-6.5 * dt);
+      if (actor.recoilBloom < 0.001) actor.recoilBloom = 0;
+    }
+    this._updateActorJumpPhysics(actor, dt);
     if (actor.stimTimer > 0) actor.stimTimer = Math.max(0, actor.stimTimer - dt);
     if (actor.dashBoostTimer > 0) actor.dashBoostTimer = Math.max(0, actor.dashBoostTimer - dt);
     if (actor.blindTimer > 0) actor.blindTimer = Math.max(0, actor.blindTimer - dt);
@@ -1713,7 +1852,7 @@ export class StrikeOpsEngine {
     }
 
     // 2. Plant / Defuse Hold Check
-    const holdingInteract = !buyOpen && (this.keys.has('KeyE') || this.interactHeld);
+    const holdingInteract = !buyOpen && (this.keys.has('Digit4') || this.interactHeld);
     if (holdingInteract && (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')) {
       if (
         p.team === 'T' &&
@@ -1738,56 +1877,39 @@ export class StrikeOpsEngine {
       }
     }
 
-    // Apply movement
+    // Apply movement (authentic tactical ADS/scoped walk slowdown on Sniper & Carbine!)
+    const activeWid = this._getActiveWeaponId(p);
+    const adsWalkMult =
+      this.cameraMode === 'fps' && this.fps.ads
+        ? activeWid === 'sniper'
+          ? 0.55
+          : activeWid === 'rifle'
+            ? 0.78
+            : 0.85
+        : 1.0;
     if (Math.abs(moveX) > 0.01 || Math.abs(moveZ) > 0.01) {
-      this._moveActor(p, moveX, moveZ, dt, 1.0);
+      this._moveActor(p, moveX, moveZ, dt, adsWalkMult);
     } else {
       p.vx = 0;
       p.vz = 0;
     }
 
-    // 3. Aiming & Firing
+    // 3. Aiming & Firing (100% Pure Manual Skill Aim — No Auto-Aim!)
     if (buyOpen) return;
 
     if (this.cameraMode === 'fps') {
-      // 3D First-Person Shooter Aiming & Firing (PC Mouse-Look + Mobile Touch-Look)
       const inCombat = this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED';
       if (this.touch.active) {
-        // Support fallback right-stick yaw/pitch turning if dragged
         if (this.touch.aiming && (Math.abs(this.touch.aimX) > 0.08 || Math.abs(this.touch.aimY) > 0.08)) {
           const turnRate = (this.fps.ads ? 1.4 : 2.5) * dt;
           p.angle = normalizeAngle(p.angle + this.touch.aimX * turnRate);
           this.fps.pitch = Math.max(-0.68, Math.min(0.68, this.fps.pitch - this.touch.aimY * turnRate * 0.55));
         }
-
-        if (inCombat) {
-          if (this.fps.touchFiring) {
-            this._tryFire(p);
-          } else if (this.touch.autoFire || this.autoAimEnabled) {
-            const bestTarget = this._findAutoAimTarget(p, 0.24);
-            if (bestTarget) {
-              const targetAng = Math.atan2(bestTarget.z - p.z, bestTarget.x - p.x);
-              p.angle = rotateTowards(p.angle, targetAng, 14.0 * dt);
-              if (Math.abs(normalizeAngle(targetAng - p.angle)) <= 0.14) {
-                this._tryFire(p);
-              }
-            }
-          }
-        }
-      } else if (inCombat) {
-        // PC FPS: smooth gentle magnet-assist ONLY inside tight center cone if AIM:AUTO is enabled
-        if (this.autoAimEnabled && !this.mouse.down) {
-          const lockedTarget = this._findAutoAimTarget(p, 0.16);
-          if (lockedTarget) {
-            const targetAng = Math.atan2(lockedTarget.z - p.z, lockedTarget.x - p.x);
-            p.angle = rotateTowards(p.angle, targetAng, 14.0 * dt);
-            if (Math.abs(normalizeAngle(targetAng - p.angle)) <= 0.1) {
-              this._tryFire(p);
-            }
-          }
-        } else if (this.mouse.down) {
+        if (inCombat && this.fps.touchFiring) {
           this._tryFire(p);
         }
+      } else if (inCombat && this.mouse.down) {
+        this._tryFire(p);
       }
       return;
     }
@@ -1795,38 +1917,21 @@ export class StrikeOpsEngine {
     if (this.touch.active) {
       this._updateMobileAimAndFire(p, moveX, moveZ, dt);
     } else {
-      // PC Mouse aim + Auto-Aim within equipped weapon's range circle
-      let lockedTarget = null;
-      if (
-        this.autoAimEnabled &&
-        (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')
-      ) {
-        lockedTarget = this._findAutoAimTarget(p);
-      }
-
-      if (lockedTarget) {
-        const targetAng = Math.atan2(lockedTarget.z - p.z, lockedTarget.x - p.x);
-        p.angle = rotateTowards(p.angle, targetAng, 20.0 * dt);
-        if (Math.abs(normalizeAngle(targetAng - p.angle)) <= 0.24) {
-          this._tryFire(p);
-        }
-      } else {
-        if (this.mouse.hasMoved && this.world?.screenToWorld) {
-          const hit = this.world.screenToWorld(this.mouse.clientX, this.mouse.clientY);
-          if (hit && Number.isFinite(hit.x) && Number.isFinite(hit.z)) {
-            this.mouse.worldX = hit.x;
-            this.mouse.worldZ = hit.z;
-            const dx = hit.x - p.x;
-            const dz = hit.z - p.z;
-            if (dx * dx + dz * dz > 0.01) {
-              p.angle = Math.atan2(dz, dx);
-            }
+      if (this.mouse.hasMoved && this.world?.screenToWorld) {
+        const hit = this.world.screenToWorld(this.mouse.clientX, this.mouse.clientY);
+        if (hit && Number.isFinite(hit.x) && Number.isFinite(hit.z)) {
+          this.mouse.worldX = hit.x;
+          this.mouse.worldZ = hit.z;
+          const dx = hit.x - p.x;
+          const dz = hit.z - p.z;
+          if (dx * dx + dz * dz > 0.01) {
+            p.angle = Math.atan2(dz, dx);
           }
         }
+      }
 
-        if (this.mouse.down && (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')) {
-          this._tryFire(p);
-        }
+      if (this.mouse.down && (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')) {
+        this._tryFire(p);
       }
     }
   }
@@ -1895,17 +2000,8 @@ export class StrikeOpsEngine {
 
     if (this.phase !== 'LIVE' && this.phase !== 'BOMB_PLANTED') return;
 
-    if (this.touch.autoFire || this.autoAimEnabled) {
-      const bestTarget = this._findAutoAimTarget(p);
-
-      if (bestTarget) {
-        const targetAng = Math.atan2(bestTarget.z - p.z, bestTarget.x - p.x);
-        p.angle = rotateTowards(p.angle, targetAng, 18.0 * dt);
-        if (Math.abs(normalizeAngle(targetAng - p.angle)) <= 0.24) {
-          this._tryFire(p);
-        }
-      }
-    } else if (this.touch.aiming && aimMag > 0.62) {
+    // Pure manual mobile firing when right stick is pushed past threshold
+    if (this.touch.aiming && aimMag > 0.62) {
       this._tryFire(p);
     }
   }
@@ -2015,17 +2111,56 @@ export class StrikeOpsEngine {
       actor.stimTimer > 0 ? 0.72 : actor.dashBoostTimer > 0 ? 0.82 : 1.0;
     actor.fireCooldown = def.fireRate * fireRateMult;
 
-    // Movement & blind accuracy penalty (Counter-Strike + Valorant tactical feel)
+    // Authentic Valorant / CS2 Movement & Spray Accuracy Physics:
+    // - Sniper (VALKYRIE-50): pinpoint when STOPPED + SCOPED; wildly inaccurate when moving or no-scoping!
+    // - Carbine (KOBRA-76): crisp when stopped; accuracy drops heavily while moving or sustained spraying!
     const moveSpeed = Math.hypot(actor.vx, actor.vz);
     const moveFactor = Math.min(1, moveSpeed / BASE_MOVE_SPEED);
-    const movePenalty =
-      moveFactor * (def.id === 'sniper' ? 0.14 : def.id === 'shotgun' ? 0.025 : 0.05);
+    const isMoving = moveFactor > 0.08;
+    const isAirborne = (actor.y || 0) > 0.08;
+    const isPlayerScoped = Boolean(actor.isPlayer && this.cameraMode === 'fps' && this.fps.ads);
+
+    let baseSpread = def.spread;
+    let movePenalty = 0;
+    const bloom = actor.recoilBloom || 0;
+
+    if (def.id === 'sniper') {
+      // Unscoped hip-fire no-scope is very inaccurate; scoped + stopped is dead-center pinpoint!
+      if (!isPlayerScoped && actor.isPlayer && this.cameraMode === 'fps') {
+        baseSpread = 0.135;
+      } else {
+        baseSpread = 0.0018;
+      }
+      // Moving or jumping with a Sniper makes shots fly off wildly — player MUST stop & plant feet!
+      movePenalty = isMoving ? 0.06 + moveFactor * 0.28 : 0;
+      if (isAirborne) movePenalty += 0.24;
+    } else if (def.id === 'rifle') {
+      // Carbine: razor-sharp when stationary, heavy accuracy drop while running or jumping!
+      baseSpread = isPlayerScoped ? def.spread * 0.55 : def.spread;
+      movePenalty = isMoving ? 0.025 + moveFactor * 0.155 : 0;
+      if (isAirborne) movePenalty += 0.16;
+    } else if (def.id === 'smg') {
+      baseSpread = isPlayerScoped ? def.spread * 0.72 : def.spread;
+      movePenalty = isMoving ? moveFactor * 0.075 : 0;
+      if (isAirborne) movePenalty += 0.09;
+    } else if (def.id === 'pistol') {
+      baseSpread = isPlayerScoped ? def.spread * 0.65 : def.spread;
+      movePenalty = isMoving ? moveFactor * 0.085 : 0;
+      if (isAirborne) movePenalty += 0.1;
+    } else {
+      // Shotgun
+      movePenalty = isMoving ? moveFactor * 0.04 : 0;
+      if (isAirborne) movePenalty += 0.06;
+    }
+
     const blindPenalty = actor.blindTimer > 0 ? 0.35 : 0;
-    const adsScale =
-      actor.isPlayer && this.cameraMode === 'fps' && this.fps.ads && def.id !== 'shotgun'
-        ? 0.45
-        : 1.0;
-    const totalSpread = (def.spread + movePenalty + blindPenalty) * adsScale;
+    const totalSpread = baseSpread + movePenalty + bloom + blindPenalty;
+
+    // Accumulate consecutive spray bloom on automatic/rapid weapons
+    const bloomStep = def.id === 'rifle' ? 0.014 : def.id === 'smg' ? 0.012 : def.id === 'pistol' ? 0.016 : 0;
+    if (bloomStep > 0) {
+      actor.recoilBloom = Math.min(0.085, (actor.recoilBloom || 0) + bloomStep);
+    }
 
     const cosA = Math.cos(actor.angle);
     const sinA = Math.sin(actor.angle);
@@ -2579,8 +2714,8 @@ export class StrikeOpsEngine {
 
   _explodeGrenade(g) {
     this.world?.spawnExplosion(g.x, g.z);
-    this.sound?.playExplosion(0.75);
-    this._emitSound(g.x, g.z, g.owner.team, 'explosion', 11.0);
+    this.sound?.playExplosion(0.9);
+    this._emitSound(g.x, g.z, g.owner.team, 'explosion', 14.0);
     if (this.net.enabled && this.net.isHost) {
       this.mp?.sendWorldEvent({
         type: 'explosion',
@@ -2592,10 +2727,11 @@ export class StrikeOpsEngine {
     const viewer = this._getCameraViewer();
     if (viewer) {
       const d = Math.hypot(g.x - viewer.x, g.z - viewer.z);
-      const shake = Math.max(0.12, 0.55 * (1 - d / 26));
+      const shake = Math.max(0.16, 0.72 * (1 - d / 30));
       this.world?.addScreenShake(shake);
     }
 
+    const innerCore = 2.8;
     for (let i = 0; i < this.actors.length; i++) {
       const actor = this.actors[i];
       if (!actor.alive) continue;
@@ -2606,9 +2742,12 @@ export class StrikeOpsEngine {
       if (dist >= GRENADE_RADIUS) continue;
       if (!hasLineOfSight(g.x, g.z, actor.x, actor.z)) continue;
 
-      const falloff = 1 - dist / GRENADE_RADIUS;
+      const falloff =
+        dist <= innerCore
+          ? 1.0
+          : 0.25 + 0.75 * Math.max(0, 1 - (dist - innerCore) / (GRENADE_RADIUS - innerCore));
       let dmg = GRENADE_MAX_DMG * falloff;
-      if (actor.id === g.owner.id) dmg *= 0.4;
+      if (actor.id === g.owner.id) dmg *= 0.35;
 
       if (dmg >= 1) {
         this._applyDamage(actor, dmg, g.owner, 'HE FRAG', 300, true);
@@ -3290,19 +3429,101 @@ export class StrikeOpsEngine {
     const bz = this.bomb.z;
     this.bomb.planted = false;
     this.world?.setBombPlanted(false, 0, 0, 0);
-    this.world?.spawnExplosion(bx, bz);
-    this.sound?.playExplosion(1.0);
-    this.world?.addScreenShake(0.9);
+    this._triggerSpikeDetonationFX(bx, bz);
 
-    for (let i = 0; i < this.actors.length; i++) {
-      const a = this.actors[i];
-      if (!a.alive) continue;
-      if (Math.hypot(a.x - bx, a.z - bz) < 10.5) {
-        this._applyDamage(a, 200, null, 'CORE BLAST', 0, false);
+    if (this.net.enabled && this.net.isHost) {
+      this.mp?.sendWorldEvent({
+        type: 'spike_detonate',
+        x: Number(bx.toFixed(2)),
+        z: Number(bz.toFixed(2))
+      });
+    }
+
+    this._endRound('T', 'CORE DETONATED');
+    // Give extra beat so players can watch the full Valorant dark-matter dome expand
+    if (this.phase === 'ROUND_END') {
+      this.phaseTimer = Math.max(this.phaseTimer, 4.1);
+    }
+  }
+
+  _triggerSpikeDetonationFX(bx, bz) {
+    this.world?.spawnSpikeDetonation?.(bx, bz);
+    if (this.sound?.playSpikeDetonation) {
+      this.sound.playSpikeDetonation();
+    } else {
+      this.sound?.playExplosion(1.0);
+    }
+    this.world?.addScreenShake(0.65);
+
+    this._spikeDetonation = {
+      x: bx,
+      z: bz,
+      age: 0,
+      duration: 3.6,
+      dropTime: 0.25,
+      blastKillRadius: 13.5,
+      hitIds: new Set(),
+      viewerFlashed: false
+    };
+  }
+
+  _updateDetonateOverlay(alpha) {
+    const el = this.detonateOverlayEl || document.getElementById('detonate-overlay');
+    if (!el) return;
+    if (alpha <= 0.01) {
+      el.classList.add('hidden');
+      el.style.opacity = '0';
+      return;
+    }
+    el.classList.remove('hidden');
+    el.style.opacity = String(Math.min(0.92, alpha).toFixed(3));
+  }
+
+  _updateSpikeDetonation(dt) {
+    if (this._detonateFlashAlpha > 0) {
+      this._detonateFlashAlpha = Math.max(0, this._detonateFlashAlpha - dt * 1.15);
+      this._updateDetonateOverlay(this._detonateFlashAlpha);
+    }
+
+    const sd = this._spikeDetonation;
+    if (!sd) return;
+
+    sd.age += dt;
+    if (sd.age >= sd.dropTime) {
+      const bt = Math.min(1, (sd.age - sd.dropTime) / (sd.duration - sd.dropTime));
+      const expandEase = 1 - Math.pow(1 - Math.min(1, bt / 0.58), 3);
+      const domeR = 0.5 + expandEase * 21.5;
+
+      // Authoritative host/offline: eliminate actors progressively as the expanding black-cyan dome hits them!
+      if (!this.net.enabled || this.net.isHost) {
+        const killR = Math.min(domeR, sd.blastKillRadius);
+        for (let i = 0; i < this.actors.length; i++) {
+          const a = this.actors[i];
+          if (!a.alive || sd.hitIds.has(a.id)) continue;
+          if (Math.hypot(a.x - sd.x, a.z - sd.z) <= killR) {
+            sd.hitIds.add(a.id);
+            this._applyDamage(a, 240, null, 'CORE DETONATION', 0, false);
+          }
+        }
+      }
+
+      // Dramatic cyan-white blast screen wash when the expanding wave reaches the viewer's camera
+      if (!sd.viewerFlashed) {
+        const viewer = this._getCameraViewer();
+        const vDist = viewer ? Math.hypot(viewer.x - sd.x, viewer.z - sd.z) : 99;
+        if (vDist <= domeR || bt >= 0.12) {
+          sd.viewerFlashed = true;
+          const prox = Math.max(0.24, 1 - vDist / 28);
+          this._detonateFlashAlpha = Math.max(this._detonateFlashAlpha, prox * 0.92);
+          this._updateDetonateOverlay(this._detonateFlashAlpha);
+          this.world?.addScreenShake(0.45 + prox * 0.95);
+        }
       }
     }
 
-    this._endRound('T', 'TARGET DESTROYED');
+    if (sd.age >= sd.duration) {
+      this._spikeDetonation = null;
+    }
   }
 
   _updatePlayerActionPrompt() {
@@ -3384,7 +3605,7 @@ export class StrikeOpsEngine {
       !this.bomb.planted &&
       this._getSiteAt(p.x, p.z)
     ) {
-      this.hud?.setActionPrompt(true, 'HOLD [E] TO PLANT CORE', 0);
+      this.hud?.setActionPrompt(true, 'HOLD [4] TO PLANT CORE', 0);
       return;
     }
 
@@ -3394,7 +3615,7 @@ export class StrikeOpsEngine {
       this.bomb.planted &&
       Math.hypot(p.x - this.bomb.x, p.z - this.bomb.z) < DEFUSE_RANGE
     ) {
-      this.hud?.setActionPrompt(true, 'HOLD [E] TO DISARM CORE', 0);
+      this.hud?.setActionPrompt(true, 'HOLD [4] TO DISARM CORE', 0);
       return;
     }
 
@@ -3436,7 +3657,10 @@ export class StrikeOpsEngine {
     if (winnerTeam === 'CT') this.scoreCT += 1;
     else this.scoreT += 1;
 
-    const objectiveWin = reason === 'CORE DISARMED' || reason === 'TARGET DESTROYED';
+    const objectiveWin =
+      reason === 'CORE DISARMED' ||
+      reason === 'TARGET DESTROYED' ||
+      reason === 'CORE DETONATED';
     const winReward = objectiveWin ? 2900 : 2600;
     const lossReward = 1600;
 
@@ -3488,7 +3712,7 @@ export class StrikeOpsEngine {
       : { coinsEarned: 0 };
 
     if (this.adManager) {
-      this.adManager.maybeShowInterstitial().catch(() => {});
+      this.adManager.maybeShowInterstitial().catch(() => { });
     }
 
     let doubled = false;
@@ -3716,6 +3940,14 @@ export class StrikeOpsEngine {
       if (this.cameraMode === 'fps') {
         const wid = this._getActiveWeaponId(viewer);
         const isScoped = Boolean(this.fps.ads && wid === 'sniper' && !this.hud?.isBuyMenuOpen());
+        const viewerSpeed = Math.hypot(viewer.vx || 0, viewer.vz || 0);
+        const viewerMoveFactor = Math.min(1, viewerSpeed / BASE_MOVE_SPEED);
+        // Smooth recoil bloom recovery on non-host client (host/offline decays in _updateActorTimers)
+        if (this.net.enabled && !this.net.isHost && viewer.recoilBloom > 0) {
+          viewer.recoilBloom *= Math.exp(-6.5 * dt);
+          if (viewer.recoilBloom < 0.001) viewer.recoilBloom = 0;
+        }
+
         this.world?.updateFPSCamera(
           viewer,
           {
@@ -3736,9 +3968,45 @@ export class StrikeOpsEngine {
           this.fpsCrosshairEl.classList.toggle('hidden', !showFpsCh);
           this.fpsCrosshairEl.classList.toggle('locked', targetLocked);
           this.fpsCrosshairEl.classList.toggle('ads', Boolean(this.fps.ads));
+
+          // Dynamic Valorant/CS2 Crosshair Gap: expands wide while moving, jumping, or spraying!
+          const viewerAirborne = (viewer.y || 0) > 0.08;
+          const airExpand = viewerAirborne ? 18 : 0;
+          const moveExpand =
+            wid === 'sniper'
+              ? 18 + viewerMoveFactor * 26
+              : wid === 'rifle'
+                ? viewerMoveFactor * 20
+                : wid === 'shotgun'
+                  ? 12 + viewerMoveFactor * 6
+                  : wid === 'smg'
+                    ? 5 + viewerMoveFactor * 12
+                    : 3 + viewerMoveFactor * 11;
+          const bloomExpand = (viewer.recoilBloom || 0) * 160;
+          const adsTighten = this.fps.ads && wid !== 'shotgun' ? 0.65 : 1.0;
+          const gapPx = Math.max(4, Math.min(36, (5 + moveExpand + airExpand + bloomExpand) * adsTighten));
+          this.fpsCrosshairEl.style.setProperty('--ch-gap', `${gapPx.toFixed(1)}px`);
+          this.fpsCrosshairEl.classList.toggle(
+            'inaccurate',
+            viewerAirborne || viewerMoveFactor > 0.12 || (viewer.recoilBloom || 0) > 0.03
+          );
         }
         if (this.sniperScopeEl) {
           this.sniperScopeEl.classList.toggle('hidden', !isScoped);
+          if (isScoped) {
+            const viewerAirborne = (viewer.y || 0) > 0.08;
+            const sniperMoving = viewerAirborne || viewerMoveFactor > 0.09;
+            this.sniperScopeEl.classList.toggle('moving', sniperMoving);
+            if (sniperMoving) {
+              // Authentic Sniper scope sway while moving or airborne — must STOP & land to steady red dot!
+              const swayAmp = viewerAirborne ? 1.25 : viewerMoveFactor;
+              const swayX = Math.sin(this.elapsedSec * 9.5) * 18 * swayAmp;
+              const swayY = Math.cos(this.elapsedSec * 14.0) * 12 * swayAmp;
+              this.sniperScopeEl.style.transform = `translate(${swayX.toFixed(1)}px, ${swayY.toFixed(1)}px)`;
+            } else {
+              this.sniperScopeEl.style.transform = 'translate(0px, 0px)';
+            }
+          }
         }
       } else {
         this.fpsCrosshairEl?.classList.add('hidden');
@@ -4003,6 +4271,24 @@ export class StrikeOpsEngine {
       phaseLabel = 'MATCH OVER';
     }
 
+    const canPlantSpike = Boolean(
+      p &&
+      p.alive &&
+      this.phase === 'LIVE' &&
+      p.team === 'T' &&
+      p.hasBomb &&
+      !this.bomb.planted &&
+      this._getSiteAt(p.x, p.z)
+    );
+    const canDisarmSpike = Boolean(
+      p &&
+      p.alive &&
+      this.phase === 'BOMB_PLANTED' &&
+      p.team === 'CT' &&
+      this.bomb.planted &&
+      Math.hypot(p.x - this.bomb.x, p.z - this.bomb.z) < DEFUSE_RANGE
+    );
+
     this.hud.updateHUD({
       scoreCT: this.scoreCT,
       scoreT: this.scoreT,
@@ -4014,11 +4300,14 @@ export class StrikeOpsEngine {
       phaseText: phaseLabel,
       phase: phaseLabel,
       bombPlanted: this.bomb.planted,
+      canPlantSpike,
+      canDisarmSpike,
       cash: p ? p.cash : 0,
       hp: p ? p.hp : 0,
       armor: p ? p.armor : 0,
       hasBomb: Boolean(p?.hasBomb),
       primaryName: primaryDef ? primaryDef.name : 'NONE',
+      primaryId: primaryDef ? primaryDef.id : null,
       secondaryName: secondaryDef ? secondaryDef.name : 'K-9 SILENCED',
       grenadeCount: p ? p.grenades : 0,
       activeSlot: p ? p.activeSlot : 'secondary',
@@ -4032,9 +4321,9 @@ export class StrikeOpsEngine {
       agentRole: p ? p.agentRole : this.playerRole,
       skills: p?.skills
         ? {
-            q: { ...p.skills.q },
-            space: { ...p.skills.space }
-          }
+          q: { ...p.skills.q },
+          space: { ...p.skills.space }
+        }
         : null,
       stimActive: Boolean(p && p.stimTimer > 0),
       autoAimEnabled: this.autoAimEnabled,
@@ -4127,6 +4416,7 @@ export class StrikeOpsEngine {
           actor.activeSlot = act.slot;
           actor.reloading = false;
           actor.reloadTimer = 0;
+          actor.recoilBloom = 0;
           const wid = this._getActiveWeaponId(actor);
           this.world?.updateActorWeapon(actor, wid, actor.skinColor);
           actor._renderedWeaponId = wid;
@@ -4233,6 +4523,11 @@ export class StrikeOpsEngine {
       actor.vz = 0;
     }
 
+    if (inp.jump) {
+      this._tryJump(actor);
+      inp.jump = false;
+    }
+
     if (inp.firing && (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')) {
       this._tryFire(actor);
     }
@@ -4263,6 +4558,7 @@ export class StrikeOpsEngine {
         return {
           id: a.id,
           x: Number(a.x.toFixed(2)),
+          y: Number((a.y || 0).toFixed(2)),
           z: Number(a.z.toFixed(2)),
           ang: Number(a.angle.toFixed(3)),
           hp: a.hp,
@@ -4327,7 +4623,16 @@ export class StrikeOpsEngine {
       this.bomb.defuseProgress = snap.b.dp || 0;
       this.bomb.planter = snap.b.pid ? this.actors.find((a) => a.id === snap.b.pid) || null : null;
       this.bomb.defuser = snap.b.did ? this.actors.find((a) => a.id === snap.b.did) || null : null;
-      this.world?.setBombPlanted(this.bomb.planted, this.bomb.x, this.bomb.z, this.elapsedSec);
+      const clientUrgency = this.bomb.planted
+        ? Math.max(0, Math.min(1, 1 - this.bomb.timer / BOMB_TIMER_DURATION))
+        : 0;
+      this.world?.setBombPlanted(
+        this.bomb.planted,
+        this.bomb.x,
+        this.bomb.z,
+        this.elapsedSec * (5 + clientUrgency * 16),
+        clientUrgency
+      );
     }
 
     if (Array.isArray(snap.a)) {
@@ -4383,6 +4688,7 @@ export class StrikeOpsEngine {
         }
 
         actor._netX = sa.x;
+        actor._netY = typeof sa.y === 'number' ? sa.y : 0;
         actor._netZ = sa.z;
         actor._netAngle = sa.ang;
 
@@ -4390,6 +4696,7 @@ export class StrikeOpsEngine {
         const distErr = Math.hypot(sa.x - actor.x, sa.z - actor.z);
         if (!actor._hasNetPos || (!wasAlive && actor.alive) || distErr > 4.2) {
           actor.x = sa.x;
+          actor.y = actor._netY;
           actor.z = sa.z;
           if (!actor.isPlayer) actor.angle = sa.ang;
           actor._hasNetPos = true;
@@ -4531,7 +4838,17 @@ export class StrikeOpsEngine {
         this.sound?.playExplosion(0.75);
         break;
       }
+      case 'spike_detonate': {
+        this.bomb.planted = false;
+        this.world?.setBombPlanted(false, 0, 0, 0);
+        this._triggerSpikeDetonationFX(ev.x || this.bomb.x, ev.z || this.bomb.z);
+        break;
+      }
       case 'round_start': {
+        this.world?.clearSpikeDetonations?.();
+        this._spikeDetonation = null;
+        this._detonateFlashAlpha = 0;
+        this._updateDetonateOverlay(0);
         this.hud?.showBanner(`ROUND ${ev.roundNumber}`, 'ONLINE MULTIPLAYER • PRESS B FOR SHOP', 2400);
         break;
       }
@@ -4561,7 +4878,7 @@ export class StrikeOpsEngine {
     let moveX = 0;
     let moveZ = 0;
     let firing = false;
-    const holdingInteract = !buyOpen && (this.keys.has('KeyE') || this.interactHeld);
+    const holdingInteract = !buyOpen && (this.keys.has('Digit4') || this.interactHeld);
 
     if (
       p &&
@@ -4592,9 +4909,18 @@ export class StrikeOpsEngine {
         moveZ = rawZ;
       }
 
-      // Responsive local client prediction
+      // Responsive local client prediction (with Sniper/Carbine ADS walk slowdown)
+      const cWid = this._getActiveWeaponId(p);
+      const cAdsMult =
+        this.cameraMode === 'fps' && this.fps.ads
+          ? cWid === 'sniper'
+            ? 0.55
+            : cWid === 'rifle'
+              ? 0.78
+              : 0.85
+          : 1.0;
       if (Math.abs(moveX) > 0.01 || Math.abs(moveZ) > 0.01) {
-        this._moveActor(p, moveX, moveZ, dt, 1.0);
+        this._moveActor(p, moveX, moveZ, dt, cAdsMult);
       } else {
         p.vx = 0;
         p.vz = 0;
@@ -4607,51 +4933,19 @@ export class StrikeOpsEngine {
             p.angle = normalizeAngle(p.angle + this.touch.aimX * turnRate);
             this.fps.pitch = Math.max(-0.68, Math.min(0.68, this.fps.pitch - this.touch.aimY * turnRate * 0.55));
           }
-          if (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED') {
-            if (this.fps.touchFiring) {
-              firing = true;
-            } else if (this.touch.autoFire || this.autoAimEnabled) {
-              const t = this._findAutoAimTarget(p, 0.24);
-              if (t) {
-                const ta = Math.atan2(t.z - p.z, t.x - p.x);
-                p.angle = rotateTowards(p.angle, ta, 14.0 * dt);
-                if (Math.abs(normalizeAngle(ta - p.angle)) <= 0.14) firing = true;
-              }
-            }
-          }
-        } else if (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED') {
-          if (this.mouse.down) {
+          if ((this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED') && this.fps.touchFiring) {
             firing = true;
-          } else if (this.autoAimEnabled) {
-            const t = this._findAutoAimTarget(p, 0.16);
-            if (t) {
-              const ta = Math.atan2(t.z - p.z, t.x - p.x);
-              p.angle = rotateTowards(p.angle, ta, 14.0 * dt);
-              if (Math.abs(normalizeAngle(ta - p.angle)) <= 0.1) firing = true;
-            }
           }
+        } else if ((this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED') && this.mouse.down) {
+          firing = true;
         }
       } else {
-        // Classic Top-Down aiming & auto-aim lock
-        let lockedTarget = null;
-        if (
-          (this.autoAimEnabled || (this.touch.active && this.touch.autoFire)) &&
-          (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')
-        ) {
-          lockedTarget = this._findAutoAimTarget(p);
-        }
-
-        if (lockedTarget) {
-          const targetAng = Math.atan2(lockedTarget.z - p.z, lockedTarget.x - p.x);
-          p.angle = rotateTowards(p.angle, targetAng, 20.0 * dt);
-          if (Math.abs(normalizeAngle(targetAng - p.angle)) <= 0.24) {
-            firing = true;
-          }
-        } else if (this.touch.active) {
+        // Classic Top-Down pure manual aiming (no auto-aim)
+        if (this.touch.active) {
           const aimMag = Math.hypot(this.touch.aimX, this.touch.aimY);
           if (this.touch.aiming && aimMag > 0.12) {
             p.angle = rotateTowards(p.angle, Math.atan2(this.touch.aimY, this.touch.aimX), 18.0 * dt);
-            if (!this.touch.autoFire && aimMag > 0.62) firing = true;
+            if (aimMag > 0.62) firing = true;
           } else if (Math.hypot(moveX, moveZ) > 0.15) {
             p.angle = rotateTowards(p.angle, Math.atan2(moveZ, moveX), 10.0 * dt);
           }
@@ -4679,19 +4973,9 @@ export class StrikeOpsEngine {
     for (let i = 0; i < this.actors.length; i++) {
       const a = this.actors[i];
       if (!a._hasNetPos) continue;
-      // Pulsing minimap beacon ring whenever an ally is actively arming or disarming the Core!
-      const isAllyPlanting = Boolean(this.bomb.planter && this.bomb.planter.id === a.id);
-      const isAllyDefusing = Boolean(this.bomb.defuser && this.bomb.defuser.id === a.id);
-      if (isAllyPlanting || isAllyDefusing) {
-        const pulseR = cell * (1.2 + Math.abs(Math.sin(this.elapsedSec * 7.5)) * 1.15);
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, pulseR, 0, Math.PI * 2);
-        ctx.strokeStyle = isAllyDefusing ? 'rgba(34, 211, 238, 0.95)' : 'rgba(251, 146, 60, 0.95)';
-        ctx.lineWidth = 2.0;
-        ctx.stroke();
-      }
 
       if (a.isPlayer) {
+        this._updateActorJumpPhysics(a, dt);
         const err = Math.hypot(a._netX - a.x, a._netZ - a.z);
         if (err > 0.35) {
           a.x += (a._netX - a.x) * localReconcileAlpha;
@@ -4701,6 +4985,7 @@ export class StrikeOpsEngine {
         const prevX = a.x;
         const prevZ = a.z;
         a.x += (a._netX - a.x) * lerpAlpha;
+        a.y = (a.y || 0) + ((a._netY || 0) - (a.y || 0)) * lerpAlpha;
         a.z += (a._netZ - a.z) * lerpAlpha;
         a.vx = (a.x - prevX) / Math.max(0.008, dt);
         a.vz = (a.z - prevZ) / Math.max(0.008, dt);
@@ -4708,17 +4993,20 @@ export class StrikeOpsEngine {
       }
     }
 
-    // Send player input to Host at 20Hz (or immediately when firing toggles)
+    // Send player input to Host at 20Hz (or immediately when firing toggles / jump pressed)
     this.net.inputAccum += dt;
-    if (this.net.inputAccum >= 0.05 || firing !== this.net.localFiring) {
+    const sendJump = Boolean(this._pendingNetJump);
+    if (this.net.inputAccum >= 0.05 || firing !== this.net.localFiring || sendJump) {
       this.net.inputAccum = 0;
       this.net.localFiring = firing;
+      this._pendingNetJump = false;
       this.mp?.sendPlayerInput({
         moveX: Number(moveX.toFixed(2)),
         moveZ: Number(moveZ.toFixed(2)),
         angle: Number((p?.angle || 0).toFixed(3)),
         firing,
-        interactHeld: holdingInteract
+        interactHeld: holdingInteract,
+        jump: sendJump
       });
     }
 
@@ -4726,6 +5014,7 @@ export class StrikeOpsEngine {
     this._updatePlayerActionPrompt();
     this._updateFlashOverlay(p?.alive ? p.blindTimer : 0);
     this._updateDamageOverlay(dt);
+    this._updateSpikeDetonation(dt);
     if (this.hud?.isBuyMenuOpen() && !this._canPlayerBuy()) {
       this.hud.closeBuyMenu();
     }

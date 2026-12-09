@@ -90,9 +90,14 @@ export class HUDController {
     this.stickAimEl = document.getElementById('stick-aim');
     this.knobAimEl = document.getElementById('knob-aim');
     this.touchAutoFireBtn = document.getElementById('touch-autofire');
+    this.touchSwapBtn = document.getElementById('touch-swap');
+    this.touchSwapSubEl = document.getElementById('touch-swap-sub');
+    this.touchJumpBtn = document.getElementById('touch-jump');
     this.touchReloadBtn = document.getElementById('touch-reload');
     this.touchGrenadeBtn = document.getElementById('touch-grenade');
+    this.touchGrenadeSubEl = document.getElementById('touch-grenade-sub');
     this.touchInteractBtn = document.getElementById('touch-interact');
+    this.touchInteractSubEl = document.getElementById('touch-interact-sub');
 
     // Buy modal
     this.buyOverlayEl = document.getElementById('buy-overlay');
@@ -129,7 +134,7 @@ export class HUDController {
       aimX: 0,
       aimY: 0,
       aiming: false,
-      autoFire: true
+      autoFire: false
     };
 
     // Pre-create alive indicator dots per team (4v4 = 8 total players)
@@ -400,6 +405,57 @@ export class HUDController {
     }
     if (this.ammoReserveEl && reserve !== undefined) {
       this.ammoReserveEl.textContent = String(reserve);
+    }
+
+    // Live Mobile Touch Action Controls: Change Weapon (GUN), Grenade (FRAG), & SPIKE
+    const hasPrimary = Boolean(
+      snapshot.primaryId || (snapshot.primaryName && snapshot.primaryName !== 'NONE')
+    );
+    if (this.touchSwapBtn) {
+      this.touchSwapBtn.classList.toggle('has-item', hasPrimary);
+      this.touchSwapBtn.classList.toggle('disabled-dim', !hasPrimary);
+      if (this.touchSwapSubEl) {
+        if (!hasPrimary) {
+          this.touchSwapSubEl.textContent = 'PISTOL';
+        } else if (activeSlot === 'primary') {
+          this.touchSwapSubEl.textContent = 'PISTOL';
+        } else {
+          const shortMap = {
+            rifle: 'CARBINE',
+            sniper: 'SNIPER',
+            shotgun: 'SHOTGUN',
+            smg: 'SMG'
+          };
+          this.touchSwapSubEl.textContent =
+            shortMap[snapshot.primaryId] || String(snapshot.primaryName || 'PRIMARY').split(' ')[0];
+        }
+      }
+    }
+
+    const nadeCount = Math.max(0, Number(snapshot.grenadeCount || 0));
+    if (this.touchGrenadeBtn) {
+      this.touchGrenadeBtn.classList.toggle('has-item', nadeCount > 0);
+      this.touchGrenadeBtn.classList.toggle('disabled-dim', nadeCount === 0);
+      if (this.touchGrenadeSubEl) {
+        this.touchGrenadeSubEl.textContent = `x${nadeCount}`;
+      }
+    }
+
+    if (this.touchInteractBtn) {
+      const canPlant = Boolean(snapshot.canPlantSpike);
+      const canDisarm = Boolean(snapshot.canDisarmSpike);
+      const spikeReady = canPlant || canDisarm;
+      this.touchInteractBtn.classList.toggle('ready-pulse', spikeReady);
+      this.touchInteractBtn.classList.toggle('disabled-dim', !spikeReady && !snapshot.hasBomb && !snapshot.bombPlanted);
+      if (this.touchInteractSubEl) {
+        this.touchInteractSubEl.textContent = canPlant
+          ? 'PLANT'
+          : canDisarm
+            ? 'DISARM'
+            : snapshot.hasBomb
+              ? 'SITE'
+              : 'HOLD';
+      }
     }
   }
 
@@ -1007,16 +1063,8 @@ export class HUDController {
       this._emitTouchInput();
     });
 
-    // Auto-fire toggle (default active)
-    if (this.touchAutoFireBtn) {
-      this.touchAutoFireBtn.classList.toggle('active', this.touchState.autoFire);
-      this.touchAutoFireBtn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        this.touchState.autoFire = !this.touchState.autoFire;
-        this.touchAutoFireBtn.classList.toggle('active', this.touchState.autoFire);
-        this._emitTouchInput();
-      });
-    }
+    // Auto-fire removed — pure manual skill aiming
+    this.touchState.autoFire = false;
 
     // FPS Touch-Drag Look Pad (Right half of screen — COD Mobile / Valorant Mobile feel)
     if (this.fpsLookPadEl) {
@@ -1108,19 +1156,35 @@ export class HUDController {
       this.touchAdsBtn.classList.toggle('active', Boolean(on));
     });
 
+    // Quick Weapon Swap button (Primary <-> Pistol on mobile)
+    this.touchSwapBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.engine?.swapWeapon?.();
+    });
+
+    // Jump button (mobile)
+    this.touchJumpBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.engine?.triggerJump?.();
+    });
+
     // Reload button
     this.touchReloadBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       this.engine?.triggerReload();
     });
 
     // Grenade button
     this.touchGrenadeBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       this.engine?.triggerGrenade();
     });
 
-    // Interact / Plant / Defuse hold button
+    // Interact / Plant / Defuse Spike hold button
     if (this.touchInteractBtn) {
       let interactPointerId = null;
 
@@ -1133,6 +1197,7 @@ export class HUDController {
 
       this.touchInteractBtn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
+        e.stopPropagation();
         interactPointerId = e.pointerId;
         this.touchInteractBtn.setPointerCapture?.(e.pointerId);
         this.touchInteractBtn.classList.add('pressed');

@@ -1181,19 +1181,21 @@ button:disabled {
 
 .touch-action-cluster {
   position: absolute;
-  right: 176px;
-  bottom: 120px;
-  display: grid;
-  grid-template-columns: repeat(2, 54px);
-  gap: 10px;
+  right: max(18px, env(safe-area-inset-right, 0px));
+  bottom: calc(184px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
   pointer-events: auto;
+  z-index: 22;
 }
 
 .touch-btn {
   width: 54px;
   height: 54px;
   border-radius: 50%;
-  background: rgba(13, 18, 26, 0.78);
+  background: rgba(13, 18, 26, 0.84);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   border: 1.5px solid var(--border-bright);
@@ -1203,11 +1205,68 @@ button:disabled {
   font-weight: 800;
   letter-spacing: 0.04em;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 1px;
+  line-height: 1;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
   touch-action: none;
-  transition: transform 0.08s ease, background 0.14s ease, border-color 0.14s ease;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.08s ease, background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.touch-btn-main {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.touch-btn-sub {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(186, 230, 253, 0.85);
+  max-width: 46px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.touch-btn.touch-swap.has-item {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(14, 34, 54, 0.86);
+}
+
+.touch-btn.touch-frag.has-item {
+  border-color: rgba(251, 146, 60, 0.88);
+  background: rgba(124, 45, 18, 0.62);
+  color: #ffedd5;
+  box-shadow: 0 0 14px rgba(249, 115, 22, 0.42);
+}
+
+.touch-btn.disabled-dim {
+  opacity: 0.5;
+}
+
+.touch-btn.accent.ready-pulse {
+  border-color: #fde047;
+  background: rgba(234, 179, 8, 0.42);
+  color: #ffffff;
+  box-shadow: 0 0 20px rgba(250, 204, 21, 0.75);
+  animation: spikeBtnPulse 0.9s ease-in-out infinite;
+}
+
+@keyframes spikeBtnPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 14px rgba(250, 204, 21, 0.6);
+  }
+  50% {
+    transform: scale(1.08);
+    box-shadow: 0 0 24px rgba(250, 204, 21, 0.95);
+  }
 }
 
 .touch-btn:active,
@@ -2042,10 +2101,9 @@ button:disabled {
   }
 
   .touch-action-cluster {
-    right: 144px;
-    bottom: 102px;
-    grid-template-columns: repeat(2, 46px);
-    gap: 8px;
+    right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: calc(174px + env(safe-area-inset-bottom, 0px));
+    gap: 6px;
   }
 
   .touch-btn {
@@ -2116,9 +2174,8 @@ button:disabled {
   }
 
   .touch-action-cluster {
-    right: 132px;
-    bottom: 84px;
-    grid-template-columns: repeat(4, 44px);
+    right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: calc(168px + env(safe-area-inset-bottom, 0px));
     gap: 6px;
   }
 
@@ -2364,6 +2421,23 @@ button:disabled {
   z-index: 45;
   opacity: 0;
   transition: opacity 0.08s linear;
+}
+
+.detonate-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 46;
+  opacity: 0;
+  background: radial-gradient(
+    circle at center,
+    rgba(224, 252, 255, 0.92) 0%,
+    rgba(34, 232, 255, 0.62) 38%,
+    rgba(8, 22, 54, 0.88) 76%,
+    rgba(3, 6, 18, 0.96) 100%
+  );
+  box-shadow: inset 0 0 110px rgba(34, 232, 255, 0.85);
+  transition: opacity 0.06s linear;
 }
 
 .damage-vignette {
@@ -4249,19 +4323,27 @@ body.touch-mode .hud-chip {
     height: 3px;
   }
 
-  /* 4 Touch Action Buttons cleanly ABOVE Right Aim Stick */
+  /* 5 Touch Action Buttons (GUN, FRAG, SPIKE, RLD, JUMP) cleanly ABOVE Fire / ADS / Skills */
   .touch-action-cluster {
     right: max(8px, env(safe-area-inset-right, 0px));
     left: auto;
     bottom: calc(230px + env(safe-area-inset-bottom, 0px));
-    grid-template-columns: repeat(4, 40px);
     gap: 6px;
   }
 
   .touch-btn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     font-size: 9px;
+  }
+
+  .touch-btn-main {
+    font-size: 9.5px;
+  }
+
+  .touch-btn-sub {
+    font-size: 7.5px;
+    max-width: 38px;
   }
 
     .kill-banner {
@@ -4776,18 +4858,26 @@ body.touch-mode .hud-chip {
     font-size: 12px;
   }
 
-  /* 4 Action Buttons neatly ABOVE Right Aim Stick */
+  /* 5 Action Buttons (GUN, FRAG, SPIKE, RLD, JUMP) neatly ABOVE Fire & ADS on S24 Ultra Landscape */
   .touch-action-cluster {
-    right: max(14px, env(safe-area-inset-right, 0px));
-    bottom: calc(162px + env(safe-area-inset-bottom, 0px));
-    grid-template-columns: repeat(4, 40px);
+    right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: calc(166px + env(safe-area-inset-bottom, 0px));
     gap: 6px;
   }
 
   .touch-btn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     font-size: 9px;
+  }
+
+  .touch-btn-main {
+    font-size: 9.5px;
+  }
+
+  .touch-btn-sub {
+    font-size: 7.5px;
+    max-width: 38px;
   }
 
     .kill-banner {
@@ -5048,6 +5138,37 @@ body.touch-mode .hud-chip {
   box-shadow: 0 0 14px rgba(0, 229, 255, 0.35);
 }
 
+.queue-slot.is-ready {
+  border-color: #10b981;
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.35);
+}
+
+.q-slot-ready-badge {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  width: fit-content;
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.q-slot-ready-badge.ready {
+  background: rgba(16, 185, 129, 0.24);
+  border: 1px solid rgba(52, 211, 153, 0.75);
+  color: #6ee7b7;
+}
+
+.queue-ready-btn.is-ready {
+  background: linear-gradient(135deg, #059669, #10b981);
+  border-color: #6ee7b7;
+  box-shadow: 0 0 18px rgba(16, 185, 129, 0.45);
+}
+
 .queue-slot.is-you .q-slot-idx {
   color: var(--val-cyan);
   font-weight: 800;
@@ -5185,67 +5306,70 @@ body.touch-mode .hud-chip {
    3D First-Person Shooter (FPS) Center Crosshair, Sniper Scope & Mobile Controls
    ========================================================================== */
 .fps-crosshair {
+  --ch-gap: 6px;
   position: fixed;
   top: 50%;
   left: 50%;
-  width: 30px;
-  height: 30px;
-  margin-left: -15px;
-  margin-top: -15px;
+  width: 0;
+  height: 0;
   pointer-events: none;
   z-index: 25;
-  transition: transform 0.08s ease-out;
 }
 
 .fps-crosshair.ads {
-  transform: scale(0.72);
+  transform: scale(0.84);
 }
 
 .fps-ch {
   position: absolute;
-  background: rgba(240, 253, 250, 0.95);
+  background: rgba(240, 253, 250, 0.96);
   box-shadow: 0 0 3px rgba(0, 0, 0, 0.95);
-  transition: background 0.08s ease;
+  transition: transform 0.055s ease-out, background 0.08s ease;
 }
 
 .fps-ch.top {
   width: 2px;
   height: 8px;
-  top: 0;
-  left: 14px;
+  left: -1px;
+  top: calc(-8px - var(--ch-gap));
 }
 
 .fps-ch.bottom {
   width: 2px;
   height: 8px;
-  bottom: 0;
-  left: 14px;
+  left: -1px;
+  top: var(--ch-gap);
 }
 
 .fps-ch.left {
   width: 8px;
   height: 2px;
-  left: 0;
-  top: 14px;
+  top: -1px;
+  left: calc(-8px - var(--ch-gap));
 }
 
 .fps-ch.right {
   width: 8px;
   height: 2px;
-  right: 0;
-  top: 14px;
+  top: -1px;
+  left: var(--ch-gap);
 }
 
 .fps-ch-dot {
   position: absolute;
-  top: 50%;
-  left: 50%;
+  top: 0;
+  left: 0;
   width: 3px;
   height: 3px;
   margin: -1.5px 0 0 -1.5px;
   border-radius: 50%;
   background: #22f5c8;
   box-shadow: 0 0 5px rgba(34, 245, 200, 0.95);
+  transition: opacity 0.07s ease;
+}
+
+.fps-crosshair.inaccurate .fps-ch-dot {
+  opacity: 0.32;
 }
 
 .fps-crosshair.locked .fps-ch {
@@ -5257,13 +5381,14 @@ body.touch-mode .hud-chip {
   box-shadow: 0 0 8px rgba(255, 70, 85, 0.95);
 }
 
-/* Sniper Scope Overlay */
+/* Sniper Scope Overlay (Valorant Operator + CS2 AWP Moving Blur & Center Accuracy Dot!) */
 .sniper-scope {
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 24;
   background: radial-gradient(circle at center, transparent 0%, transparent 33%, rgba(6, 10, 16, 0.96) 44%, #05070c 100%);
+  transition: transform 0.07s ease-out;
 }
 
 .scope-ring {
@@ -5284,7 +5409,8 @@ body.touch-mode .hud-chip {
   left: 0;
   right: 0;
   height: 1.5px;
-  background: rgba(15, 23, 42, 0.9);
+  background: rgba(15, 23, 42, 0.92);
+  transition: filter 0.08s ease, opacity 0.08s ease;
 }
 
 .scope-v {
@@ -5293,19 +5419,37 @@ body.touch-mode .hud-chip {
   top: 0;
   bottom: 0;
   width: 1.5px;
-  background: rgba(15, 23, 42, 0.9);
+  background: rgba(15, 23, 42, 0.92);
+  transition: filter 0.08s ease, opacity 0.08s ease;
 }
 
 .scope-dot {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 5px;
-  height: 5px;
-  margin: -2.5px 0 0 -2.5px;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
   border-radius: 50%;
-  background: #ff4655;
-  box-shadow: 0 0 10px rgba(255, 70, 85, 0.95);
+  background: #ff3b4e;
+  box-shadow: 0 0 12px rgba(255, 59, 78, 1);
+  transition: opacity 0.07s ease, transform 0.07s ease;
+}
+
+/* Moving while scoped in Sniper: blurs crosshair & hides red accuracy dot (must STOP to shoot accurately!) */
+.sniper-scope.moving .scope-h,
+.sniper-scope.moving .scope-v {
+  filter: blur(2.6px);
+  opacity: 0.55;
+}
+
+.sniper-scope.moving .scope-dot {
+  opacity: 0;
+  transform: scale(0.35);
+}
+
+.sniper-scope.moving .scope-ring {
+  border-color: rgba(255, 70, 85, 0.55);
 }
 
 /* FPS Mobile Touch-Drag Look Pad + FIRE & ADS Buttons */

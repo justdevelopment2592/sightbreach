@@ -19,7 +19,7 @@ export const AGENT_ROLES = {
       },
       space: {
         id: 'stim',
-        key: 'SPACE',
+        key: 'E',
         name: 'OVERDRIVE',
         short: 'OVERDRIVE',
         charges: 1,
@@ -48,7 +48,7 @@ export const AGENT_ROLES = {
       },
       space: {
         id: 'molly',
-        key: 'SPACE',
+        key: 'E',
         name: 'EMBER POOL',
         short: 'EMBER',
         charges: 1,
@@ -77,7 +77,7 @@ export const AGENT_ROLES = {
       },
       space: {
         id: 'flash',
-        key: 'SPACE',
+        key: 'E',
         name: 'STROBE ORB',
         short: 'STROBE',
         charges: 2,
@@ -106,7 +106,7 @@ export const AGENT_ROLES = {
       },
       space: {
         id: 'heal',
-        key: 'SPACE',
+        key: 'E',
         name: 'NANO FIELD',
         short: 'MEND',
         charges: 1,

@@ -36,7 +36,7 @@ export class SoundEngine {
             this._decodeSample(key, arr);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }
   }
 
@@ -48,7 +48,7 @@ export class SoundEngine {
       .then((decoded) => {
         this.buffers[key] = decoded;
       })
-      .catch(() => {});
+      .catch(() => { });
   }
 
   _playSample(key, volume = 0.65, pitchJitter = 0.03, offset = 0, duration = null, delay = 0) {
@@ -500,6 +500,115 @@ export class SoundEngine {
     }
   }
 
+  /**
+   * Iconic Valorant Spike-style detonation audio:
+   * 1) Brief high-energy implosion suction pull (0.00s - 0.25s)
+   * 2) Massive sub-bass drop + resonant radianite metallic BWOOOOM + shockwave crackle tail (0.25s - 2.6s)
+   */
+  playSpikeDetonation() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const dropAt = now + 0.24;
+
+    // 1. Implosion suction whine (pulls inward right before the drop)
+    const pull = this.ctx.createOscillator();
+    pull.type = 'sawtooth';
+    pull.frequency.setValueAtTime(160, now);
+    pull.frequency.exponentialRampToValueAtTime(1280, dropAt);
+    const pullFilter = this.ctx.createBiquadFilter();
+    pullFilter.type = 'bandpass';
+    pullFilter.frequency.setValueAtTime(520, now);
+    pullFilter.frequency.exponentialRampToValueAtTime(2200, dropAt);
+    pullFilter.Q.value = 2.6;
+    const pullGain = this.ctx.createGain();
+    pullGain.gain.setValueAtTime(0.004, now);
+    pullGain.gain.exponentialRampToValueAtTime(0.24, dropAt - 0.02);
+    pullGain.gain.exponentialRampToValueAtTime(0.001, dropAt + 0.04);
+    pull.connect(pullFilter);
+    pullFilter.connect(pullGain);
+    pullGain.connect(this.ctx.destination);
+    pull.start(now);
+    pull.stop(dropAt + 0.05);
+
+    // 2. Massive sub-bass shock drop
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(135, dropAt);
+    sub.frequency.exponentialRampToValueAtTime(34, dropAt + 0.42);
+    sub.frequency.exponentialRampToValueAtTime(20, dropAt + 2.0);
+    const subGain = this.ctx.createGain();
+    subGain.gain.setValueAtTime(0.001, dropAt);
+    subGain.gain.linearRampToValueAtTime(0.95, dropAt + 0.025);
+    subGain.gain.exponentialRampToValueAtTime(0.001, dropAt + 2.15);
+    sub.connect(subGain);
+    subGain.connect(this.ctx.destination);
+    sub.start(dropAt);
+    sub.stop(dropAt + 2.2);
+
+    // 3. Signature dark radianite metallic harmonic roar (Valorant Spike BWOOOM)
+    const freqs = [65.4, 98.0, 123.5, 196.0];
+    freqs.forEach((f, idx) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = idx % 2 === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(f * 1.45, dropAt);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.72, dropAt + 1.85);
+
+      const flt = this.ctx.createBiquadFilter();
+      flt.type = 'lowpass';
+      flt.frequency.setValueAtTime(1600 - idx * 200, dropAt);
+      flt.frequency.exponentialRampToValueAtTime(140, dropAt + 1.9);
+      flt.Q.value = 3.2;
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, dropAt);
+      g.gain.linearRampToValueAtTime(0.18 / (1 + idx * 0.35), dropAt + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, dropAt + 2.05);
+
+      osc.connect(flt);
+      flt.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(dropAt);
+      osc.stop(dropAt + 2.1);
+    });
+
+    // 4. Electric ionized blast crackle & sweeping wind shockwave
+    if (this.noiseBuffer) {
+      // Suction whoosh into drop
+      const whoosh = this.ctx.createBufferSource();
+      whoosh.buffer = this.noiseBuffer;
+      const wf = this.ctx.createBiquadFilter();
+      wf.type = 'bandpass';
+      wf.frequency.setValueAtTime(280, now);
+      wf.frequency.exponentialRampToValueAtTime(1800, dropAt);
+      const wg = this.ctx.createGain();
+      wg.gain.setValueAtTime(0.005, now);
+      wg.gain.exponentialRampToValueAtTime(0.32, dropAt - 0.01);
+      wg.gain.exponentialRampToValueAtTime(0.001, dropAt + 0.03);
+      whoosh.connect(wf);
+      wf.connect(wg);
+      wg.connect(this.ctx.destination);
+      whoosh.start(now);
+      whoosh.stop(dropAt + 0.05);
+
+      // Main blast roar & electric rumble
+      const blast = this.ctx.createBufferSource();
+      blast.buffer = this.noiseBuffer;
+      const bf = this.ctx.createBiquadFilter();
+      bf.type = 'lowpass';
+      bf.frequency.setValueAtTime(3400, dropAt);
+      bf.frequency.exponentialRampToValueAtTime(110, dropAt + 2.2);
+      const bg = this.ctx.createGain();
+      bg.gain.setValueAtTime(0.001, dropAt);
+      bg.gain.linearRampToValueAtTime(0.88, dropAt + 0.02);
+      bg.gain.exponentialRampToValueAtTime(0.001, dropAt + 2.35);
+      blast.connect(bf);
+      bf.connect(bg);
+      bg.connect(this.ctx.destination);
+      blast.start(dropAt);
+      blast.stop(dropAt + 2.4);
+    }
+  }
+
   playBombBeep(urgent = false) {
     if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -576,6 +685,167 @@ export class SoundEngine {
     gB.connect(this.ctx.destination);
     oscB.start(now + 0.03);
     oscB.stop(now + 0.34);
+  }
+
+  playWeaponSwap() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    // Crisp metallic draw / holster snap
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(760, now + 0.055);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.08);
+
+    const click = this.ctx.createOscillator();
+    click.type = 'square';
+    click.frequency.setValueAtTime(1450, now + 0.055);
+    click.frequency.exponentialRampToValueAtTime(620, now + 0.095);
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(0.06, now + 0.055);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    click.connect(cg);
+    cg.connect(this.ctx.destination);
+    click.start(now + 0.055);
+    click.stop(now + 0.105);
+  }
+
+  playJump() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    // Crisp tactical boot push-off + light air whoosh
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.085);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+
+    if (this.noiseBuffer) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.setValueAtTime(900, now);
+      f.frequency.exponentialRampToValueAtTime(1700, now + 0.09);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.06, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      n.connect(f);
+      f.connect(ng);
+      ng.connect(this.ctx.destination);
+      n.start(now);
+      n.stop(now + 0.11);
+    }
+  }
+
+  playLand(volume = 0.24) {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.09);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(Math.min(0.35, volume), now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.12);
+
+    if (this.noiseBuffer) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.setValueAtTime(620, now);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(Math.min(0.28, volume * 0.7), now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      n.connect(f);
+      f.connect(ng);
+      ng.connect(this.ctx.destination);
+      n.start(now);
+      n.stop(now + 0.1);
+    }
+  }
+
+  playJump() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    // Crisp tactical boot push-off + light air whoosh
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.085);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+
+    if (this.noiseBuffer) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.setValueAtTime(900, now);
+      f.frequency.exponentialRampToValueAtTime(1700, now + 0.09);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.06, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      n.connect(f);
+      f.connect(ng);
+      ng.connect(this.ctx.destination);
+      n.start(now);
+      n.stop(now + 0.11);
+    }
+  }
+
+  playLand(volume = 0.24) {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.09);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(Math.min(0.35, volume), now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.12);
+
+    if (this.noiseBuffer) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.setValueAtTime(620, now);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(Math.min(0.28, volume * 0.7), now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      n.connect(f);
+      f.connect(ng);
+      ng.connect(this.ctx.destination);
+      n.start(now);
+      n.stop(now + 0.1);
+    }
   }
 
   playChime(win = true) {

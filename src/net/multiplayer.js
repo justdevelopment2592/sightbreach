@@ -2,7 +2,7 @@ const STORAGE_WS_KEY = 'sightbreach_ws_url';
 const STORAGE_CALLSIGN_KEY = 'sightbreach_callsign';
 export const DEFAULT_PROD_WS_URL = 'wss://sightbreach-ws.onrender.com';
 export const MAX_QUEUE_PLAYERS = 8;
-export const QUEUE_TIMEOUT_SEC = 120; // 2 minutes
+export const QUEUE_TIMEOUT_SEC = 30; // 30s auto-ready; starts as soon as 2 players are ready!
 
 function isLocalHostname(host) {
   return (
@@ -114,6 +114,7 @@ export class MultiplayerClient {
     this.connected = false;
     this.inQueue = false;
     this.inMatch = false;
+    this.isReady = false;
     this.pingMs = null;
 
     this._queueParams = null;
@@ -148,6 +149,7 @@ export class MultiplayerClient {
     this.serverUrl = getDefaultWsUrl();
     this.inQueue = true;
     this.inMatch = false;
+    this.isReady = false;
     this._queueParams = {
       callsign: saveCallsign(callsign),
       role: role || 'duelist',
@@ -162,9 +164,28 @@ export class MultiplayerClient {
     this._connectAndQueue();
   }
 
+  setReady(ready = true) {
+    if (!this.inQueue) return false;
+    this.isReady = Boolean(ready);
+    if (!this.isReady) {
+      this._localQueueStartedAt = Date.now();
+    }
+    if (this.connected) {
+      this._send({ type: 'queue_ready', ready: this.isReady });
+    } else {
+      this._emitLocalQueueState(
+        this.isReady
+          ? 'YOU ARE READY (1/2) — CONNECTING TO MATCHMAKING SERVER...'
+          : 'CONNECTING TO MATCHMAKING SERVER...'
+      );
+    }
+    return this.isReady;
+  }
+
   cancelQueue(notifyServer = true) {
     const wasInQueue = this.inQueue;
     this.inQueue = false;
+    this.isReady = false;
     this._stopTimers();
     if (notifyServer && wasInQueue && this.connected) {
       this._send({ type: 'queue_leave' });
@@ -266,6 +287,9 @@ export class MultiplayerClient {
           type: 'queue_join',
           ...this._queueParams
         });
+        if (this.isReady) {
+          this._send({ type: 'queue_ready', ready: true });
+        }
       }
     });
 
@@ -288,7 +312,7 @@ export class MultiplayerClient {
       this._stopPingLoop();
 
       if (this.inQueue) {
-        this._emitLocalQueueState('WS SERVER UNREACHABLE — RETRYING (AUTO-AI AT 00:00)');
+        this._emitLocalQueueState('WS SERVER RECONNECTING — WAITING FOR 2ND PLAYER...');
         this._scheduleReconnect();
       }
     });
@@ -318,12 +342,28 @@ export class MultiplayerClient {
       case 'queue_update': {
         if (!this.inQueue) return;
         this._lastQueueServerUpdate = Date.now();
+        const readyCount = Number(msg.readyCount || 0);
+        const minReady = Number(msg.minReadyPlayers || 2);
+        const yourReady = Boolean(msg.yourReady);
+        this.isReady = yourReady;
+
+        let statusText;
+        if (yourReady && msg.count < minReady) {
+          statusText = `YOU ARE READY (${readyCount}/${minReady}) — WAITING FOR ANOTHER PLAYER TO JOIN`;
+        } else if (msg.count >= minReady && readyCount < minReady) {
+          statusText = `${msg.count} PLAYERS IN LOBBY — CLICK READY OR AUTO-READY AT 00:00 (${readyCount}/${minReady} READY)`;
+        } else if (yourReady) {
+          statusText = `READY (${readyCount}/${minReady}) — WAITING FOR PLAYERS TO READY UP...`;
+        } else {
+          statusText = `AUTO-READY IN ${msg.remainingSec}s — MATCH STARTS WHEN ${minReady} PLAYERS ARE READY`;
+        }
+
         this.onQueueUpdate?.({
-          status:
-            msg.count >= 2
-              ? `MATCHMAKING ACTIVE — ${msg.count}/${msg.maxPlayers} OPERATORS READY`
-              : `SEARCHING FOR PLAYERS (${msg.count}/${msg.maxPlayers}) — AUTO-AI AT 00:00`,
+          status: statusText,
           count: msg.count,
+          readyCount,
+          minReadyPlayers: minReady,
+          yourReady,
           maxPlayers: msg.maxPlayers || MAX_QUEUE_PLAYERS,
           remainingSec: msg.remainingSec,
           totalSec: msg.totalSec || QUEUE_TIMEOUT_SEC,
@@ -401,7 +441,7 @@ export class MultiplayerClient {
 
   _emitLocalQueueState(status) {
     const elapsedSec = Math.floor((Date.now() - this._localQueueStartedAt) / 1000);
-    const remainingSec = Math.max(0, QUEUE_TIMEOUT_SEC - elapsedSec);
+    const remainingSec = this.isReady ? 0 : Math.max(0, QUEUE_TIMEOUT_SEC - elapsedSec);
     const p = this._queueParams || {
       callsign: getSavedCallsign(),
       role: 'duelist',
@@ -410,6 +450,9 @@ export class MultiplayerClient {
     this.onQueueUpdate?.({
       status,
       count: 1,
+      readyCount: this.isReady ? 1 : 0,
+      minReadyPlayers: 2,
+      yourReady: this.isReady,
       maxPlayers: MAX_QUEUE_PLAYERS,
       remainingSec,
       totalSec: QUEUE_TIMEOUT_SEC,
@@ -419,6 +462,8 @@ export class MultiplayerClient {
           callsign: p.callsign,
           role: p.role,
           preferredTeam: p.preferredTeam,
+          ready: this.isReady,
+          readyInSec: remainingSec,
           isLeader: true
         }
       ],
@@ -440,23 +485,21 @@ export class MultiplayerClient {
       }
 
       const elapsedSec = Math.floor((Date.now() - this._localQueueStartedAt) / 1000);
-      const remainingSec = Math.max(0, QUEUE_TIMEOUT_SEC - elapsedSec);
+      const remainingSec = this.isReady ? 0 : Math.max(0, QUEUE_TIMEOUT_SEC - elapsedSec);
 
-      if (remainingSec <= 0) {
-        this.inQueue = false;
-        this._stopTimers();
-        this._closeSocket();
-        this.onAutoStartAI?.({
-          reason: 'NO_PLAYERS_FOUND',
-          message: 'No players found in 2:00 — auto-starting AI match!'
-        });
-        return;
+      // After 30 seconds, auto-set player to READY instead of auto-launching solo bots!
+      if (remainingSec <= 0 && !this.isReady) {
+        this.isReady = true;
       }
 
       this._emitLocalQueueState(
-        this.connected
-          ? `SEARCHING FOR PLAYERS (1/${MAX_QUEUE_PLAYERS}) — AUTO-AI AT 00:00`
-          : 'WS SERVER OFFLINE — RETRYING (AUTO-AI AT 00:00)'
+        this.isReady
+          ? this.connected
+            ? 'YOU ARE READY (1/2) — WAITING FOR 2ND PLAYER TO JOIN'
+            : 'YOU ARE READY (1/2) — RECONNECTING TO MATCHMAKING SERVER...'
+          : this.connected
+            ? `AUTO-READY IN ${remainingSec}s — MATCH STARTS WHEN 2 PLAYERS ARE READY`
+            : `WS SERVER CONNECTING — AUTO-READY IN ${remainingSec}s`
       );
     }, 1000);
   }

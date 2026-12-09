@@ -19,6 +19,7 @@
     <canvas id="game-canvas"></canvas>
     <div id="flash-overlay" class="flash-overlay hidden"></div>
     <div id="damage-vignette" class="damage-vignette hidden"></div>
+    <div id="detonate-overlay" class="detonate-overlay hidden"></div>
     <div id="tactical-crosshair" class="tactical-crosshair hidden">
       <span class="ch-line top"></span>
       <span class="ch-line bottom"></span>
@@ -83,8 +84,6 @@
         <div class="hud-quick-actions">
           <button id="btn-cam-hud" class="hud-chip active"
             title="Switch 3D FPS / Top-Down Camera (P)">CAM:FPS</button>
-          <button id="btn-autoaim-hud" class="hud-chip active"
-            title="Toggle Auto-Aim Within Gun Range">AIM:AUTO</button>
           <button id="btn-autobuy-hud" class="hud-chip" title="Run Auto-Buy Preset (F)">AUTO [F]</button>
           <button id="btn-buy-hud" class="hud-chip" title="Buy Menu (B)">BUY [B]</button>
           <button id="btn-touch-toggle" class="hud-chip" title="Toggle Touch Controls">TOUCH</button>
@@ -124,7 +123,7 @@
       </div>
 
       <div id="action-prompt" class="action-prompt hidden">
-        <span id="action-prompt-text">HOLD [E] TO PLANT BOMB</span>
+        <span id="action-prompt-text">HOLD [4] TO PLANT CORE</span>
         <div class="progress-track">
           <div id="action-progress-bar" class="progress-fill"></div>
         </div>
@@ -167,8 +166,8 @@
             <span id="skill-q-cd" class="ability-cd hidden"></span>
           </button>
           <button id="btn-skill-space" class="ability-card" data-skill="space" type="button">
-            <span class="ability-key">SPC</span>
-            <img id="skill-space-icon" class="pixel-skill-icon" src="./assets/pixel/skill-stim.png" alt="Skill SPACE" />
+            <span class="ability-key">E</span>
+            <img id="skill-space-icon" class="pixel-skill-icon" src="./assets/pixel/skill-stim.png" alt="Skill E" />
             <span id="skill-space-name" class="ability-name">OVERDRIVE</span>
             <span id="skill-space-pips" class="charge-pips"></span>
             <span id="skill-space-cd" class="ability-cd hidden"></span>
@@ -212,10 +211,26 @@
         <button id="touch-fire" class="touch-fire-btn" type="button">FIRE</button>
         <button id="touch-ads" class="touch-ads-btn" type="button">ADS</button>
         <div class="touch-action-cluster">
-          <button id="touch-autofire" class="touch-btn active">AUTO</button>
-          <button id="touch-reload" class="touch-btn">RLD</button>
-          <button id="touch-grenade" class="touch-btn">FRAG</button>
-          <button id="touch-interact" class="touch-btn accent">CORE</button>
+          <button id="touch-swap" class="touch-btn touch-swap" type="button" title="Change Weapon">
+            <span class="touch-btn-main">GUN</span>
+            <span id="touch-swap-sub" class="touch-btn-sub">PISTOL</span>
+          </button>
+          <button id="touch-grenade" class="touch-btn touch-frag" type="button" title="Throw Grenade">
+            <span class="touch-btn-main">FRAG</span>
+            <span id="touch-grenade-sub" class="touch-btn-sub">x0</span>
+          </button>
+          <button id="touch-interact" class="touch-btn accent touch-spike" type="button" title="Hold to Plant or Disarm Spike">
+            <span class="touch-btn-main">SPIKE</span>
+            <span id="touch-interact-sub" class="touch-btn-sub">HOLD</span>
+          </button>
+          <button id="touch-reload" class="touch-btn" type="button" title="Reload">
+            <span class="touch-btn-main">RLD</span>
+            <span class="touch-btn-sub">MAG</span>
+          </button>
+          <button id="touch-jump" class="touch-btn" type="button" title="Jump">
+            <span class="touch-btn-main">JUMP</span>
+            <span class="touch-btn-sub">UP</span>
+          </button>
         </div>
       </div>
     </div>
@@ -332,14 +347,14 @@
         <h1 class="val-hero-title">COMBAT <span>CONTROLS</span></h1>
         <div class="val-controls-grid">
           <div class="ctrl-row"><kbd>W A S D</kbd><span>Move Operator</span></div>
-          <div class="ctrl-row"><kbd>MOUSE</kbd><span>Aim (Auto-Aims in Range)</span></div>
-          <div class="ctrl-row"><kbd>Q</kbd><span>Signature Role Skill</span></div>
-          <div class="ctrl-row"><kbd>SPACE</kbd><span>Tactical Role Skill</span></div>
-          <div class="ctrl-row"><kbd>1 / 2 / G</kbd><span>Primary / Pistol / Frag</span></div>
+          <div class="ctrl-row"><kbd>SPACE</kbd><span>Jump</span></div>
+          <div class="ctrl-row"><kbd>MOUSE</kbd><span>Manual Aim &amp; Fire / Right-Click ADS</span></div>
+          <div class="ctrl-row"><kbd>Q / E</kbd><span>Signature &amp; Tactical Skills</span></div>
+          <div class="ctrl-row"><kbd>1 / 2 / SCROLL</kbd><span>Primary / Pistol / Swap Gun</span></div>
           <div class="ctrl-row"><kbd>R</kbd><span>Reload Weapon</span></div>
           <div class="ctrl-row"><kbd>B / F</kbd><span>Buy Menu / Run Auto-Buy</span></div>
           <div class="ctrl-row"><kbd>Z X T C V</kbd><span>Squad AI Strategy Orders</span></div>
-          <div class="ctrl-row"><kbd>E</kbd><span>Hold to Plant / Disarm Core</span></div>
+          <div class="ctrl-row"><kbd>4</kbd><span>Hold to Plant / Disarm Core</span></div>
           <div class="ctrl-row"><kbd>ESC</kbd><span>Release Cursor / Menu</span></div>
         </div>
       </section>
@@ -361,9 +376,10 @@
     <!-- SLIM BOTTOM UTILITY FOOTER -->
     <footer class="val-bottombar">
       <div class="val-footer-left">
-        <span class="val-key-hint"><kbd>Q</kbd> / <kbd>SPACE</kbd> SKILLS</span>
+        <span class="val-key-hint"><kbd>Q</kbd> / <kbd>E</kbd> SKILLS</span>
+        <span class="val-key-hint"><kbd>SPACE</kbd> JUMP</span>
+        <span class="val-key-hint"><kbd>4</kbd> CORE</span>
         <span class="val-key-hint"><kbd>B</kbd> BUY</span>
-        <span class="val-key-hint"><kbd>Z-V</kbd> SQUAD STRAT</span>
       </div>
       <div class="val-footer-center">SIGHTBREACH // OFFLINE TACTICAL PROTOCOL</div>
       <div class="val-footer-right">
@@ -383,8 +399,8 @@
           <p id="queue-status-text" class="modal-sub">Connecting to WebSocket matchmaking server...</p>
         </div>
         <div class="queue-timer-box">
-          <span class="queue-timer-label">AUTO-AI IN</span>
-          <strong id="queue-timer" class="queue-timer-val">02:00</strong>
+          <span class="queue-timer-label">AUTO-READY IN</span>
+          <strong id="queue-timer" class="queue-timer-val">00:30</strong>
         </div>
       </div>
 
@@ -394,6 +410,7 @@
 
       <div class="queue-meta-row">
         <span id="queue-count-pill" class="queue-pill">PLAYERS: 1 / 8</span>
+        <span id="queue-ready-pill" class="queue-pill">READY: 0 / 2</span>
         <span id="queue-ws-pill" class="queue-pill offline">WS: CONNECTING</span>
       </div>
 
@@ -414,8 +431,9 @@
       </div>
 
       <div class="queue-actions">
-        <button id="btn-queue-start-ai" type="button" class="primary-btn">PLAY WITH AI NOW</button>
-        <button id="btn-queue-cancel" type="button" class="secondary-btn">CANCEL QUEUE</button>
+        <button id="btn-queue-ready" type="button" class="primary-btn queue-ready-btn">READY UP</button>
+        <button id="btn-queue-start-ai" type="button" class="secondary-btn">PLAY WITH AI</button>
+        <button id="btn-queue-cancel" type="button" class="secondary-btn">CANCEL</button>
       </div>
     </div>
   </div>

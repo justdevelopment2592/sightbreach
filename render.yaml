@@ -10,4 +10,6 @@ services:
       - key: MAX_QUEUE_PLAYERS
         value: "8"
       - key: QUEUE_TIMEOUT_MS
-        value: "120000"
+        value: "30000"
+      - key: QUEUE_READY_TIMEOUT_MS
+        value: "30000"

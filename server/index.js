@@ -3,7 +3,8 @@ import { WebSocketServer, WebSocket } from 'ws';
 
 const PORT = Number(process.env.PORT || 8787);
 const MAX_QUEUE_PLAYERS = Math.max(2, Math.min(8, Number(process.env.MAX_QUEUE_PLAYERS || 8)));
-const QUEUE_TIMEOUT_MS = Math.max(5_000, Number(process.env.QUEUE_TIMEOUT_MS || 120_000)); // 2 minutes default
+const MIN_READY_PLAYERS = 2;
+const QUEUE_TIMEOUT_MS = Math.max(5_000, Number(process.env.QUEUE_READY_TIMEOUT_MS || 30_000)); // 30s auto-ready!
 
 const VALID_ROLES = new Set(['duelist', 'controller', 'initiator', 'sentinel']);
 const VALID_TEAMS = new Set(['CT', 'T']);
@@ -38,31 +39,47 @@ function sendJson(ws, payload) {
   }
 }
 
+function getClientReadyRemainingMs(c) {
+  if (!c || c.ready) return 0;
+  if (!c.joinedQueueAt) return QUEUE_TIMEOUT_MS;
+  return Math.max(0, QUEUE_TIMEOUT_MS - (Date.now() - c.joinedQueueAt));
+}
+
 function getQueueRemainingMs() {
-  if (queue.length === 0 || !queueStartedAt) return QUEUE_TIMEOUT_MS;
-  return Math.max(0, QUEUE_TIMEOUT_MS - (Date.now() - queueStartedAt));
+  if (queue.length === 0) return QUEUE_TIMEOUT_MS;
+  // Report earliest unready player's remaining auto-ready time (or 0 if all queued are ready)
+  const unready = queue.filter((c) => !c.ready);
+  if (unready.length === 0) return 0;
+  return Math.min(...unready.map((c) => getClientReadyRemainingMs(c)));
 }
 
 function broadcastQueueUpdate() {
-  const remainingMs = getQueueRemainingMs();
-  const payload = {
-    type: 'queue_update',
-    count: queue.length,
-    maxPlayers: MAX_QUEUE_PLAYERS,
-    remainingSec: Math.ceil(remainingMs / 1000),
-    remainingMs,
-    totalSec: Math.round(QUEUE_TIMEOUT_MS / 1000),
-    players: queue.map((c, idx) => ({
-      playerId: c.id,
-      callsign: c.callsign,
-      role: c.role,
-      preferredTeam: c.preferredTeam,
-      skinId: c.skinId,
-      isLeader: idx === 0
-    }))
-  };
+  const readyCount = queue.filter((c) => c.ready).length;
+  const players = queue.map((c, idx) => ({
+    playerId: c.id,
+    callsign: c.callsign,
+    role: c.role,
+    preferredTeam: c.preferredTeam,
+    skinId: c.skinId,
+    ready: Boolean(c.ready),
+    readyInSec: Math.ceil(getClientReadyRemainingMs(c) / 1000),
+    isLeader: idx === 0
+  }));
+
   for (const member of queue) {
-    sendJson(member.ws, payload);
+    const myRemMs = getClientReadyRemainingMs(member);
+    sendJson(member.ws, {
+      type: 'queue_update',
+      count: queue.length,
+      readyCount,
+      minReadyPlayers: MIN_READY_PLAYERS,
+      maxPlayers: MAX_QUEUE_PLAYERS,
+      yourReady: Boolean(member.ready),
+      remainingSec: Math.ceil(myRemMs / 1000),
+      remainingMs: myRemMs,
+      totalSec: Math.round(QUEUE_TIMEOUT_MS / 1000),
+      players
+    });
   }
 }
 
@@ -80,6 +97,8 @@ function removeFromQueue(client) {
   const idx = queue.indexOf(client);
   if (idx === -1) return false;
   queue.splice(idx, 1);
+  client.ready = false;
+  client.joinedQueueAt = 0;
   if (queue.length === 0) {
     stopQueueTimerIfEmpty();
   } else {
@@ -89,7 +108,9 @@ function removeFromQueue(client) {
 }
 
 function assignBalancedRoster(members) {
-  // Always balanced 4v4 (8 total slots: up to 8 human players + AI bots filling remaining slots)
+  // Always balanced 4v4 (8 total slots: human players + AI bots filling remaining slots).
+  // Respect each player's preferredTeam first (up to 4 per side) so 2 players picking the same team
+  // spawn right beside each other and see each other immediately, while opposite choices face off!
   const teamSize = 4;
   const ctMembers = [];
   const tMembers = [];
@@ -100,11 +121,11 @@ function assignBalancedRoster(members) {
     const tFull = tMembers.length >= teamSize;
 
     let team;
-    if (wantCT && !ctFull && ctMembers.length <= tMembers.length) {
+    if (wantCT && !ctFull) {
       team = 'CT';
-    } else if (!wantCT && !tFull && tMembers.length <= ctMembers.length) {
+    } else if (!wantCT && !tFull) {
       team = 'T';
-    } else if (!ctFull && (ctMembers.length <= tMembers.length || tFull)) {
+    } else if (!ctFull) {
       team = 'CT';
     } else {
       team = 'T';
@@ -130,26 +151,18 @@ function assignBalancedRoster(members) {
   };
 }
 
-function launchQueuedMatch(reason) {
-  if (queue.length === 0) return;
+function launchMatchBatch(batch, reason) {
+  if (!Array.isArray(batch) || batch.length < MIN_READY_PLAYERS) return;
 
-  // Slice up to MAX_QUEUE_PLAYERS (8) into one match room
-  const batch = queue.splice(0, MAX_QUEUE_PLAYERS);
-  if (queue.length > 0) {
-    queueStartedAt = Date.now();
-  } else {
-    stopQueueTimerIfEmpty();
+  // Remove launched players from queue
+  const batchSet = new Set(batch);
+  queue = queue.filter((c) => !batchSet.has(c));
+  for (const c of batch) {
+    c.ready = false;
+    c.joinedQueueAt = 0;
   }
-
-  // Solo player after 2-minute timeout -> tell client to auto-start local AI match
-  if (batch.length === 1) {
-    const solo = batch[0];
-    sendJson(solo.ws, {
-      type: 'queue_timeout_ai',
-      reason: reason || 'NO_PLAYERS_FOUND',
-      message: 'No other players joined within 2:00 — starting match with AI bots!'
-    });
-    return;
+  if (queue.length === 0) {
+    stopQueueTimerIfEmpty();
   }
 
   const roomId = `room_${roomSeq++}_${Date.now().toString(36).slice(-4)}`;
@@ -199,6 +212,26 @@ function launchQueuedMatch(reason) {
   }
 }
 
+function checkAndLaunchReadyMatch() {
+  if (queue.length >= MAX_QUEUE_PLAYERS) {
+    const batch = queue.slice(0, MAX_QUEUE_PLAYERS);
+    for (const c of batch) c.ready = true;
+    broadcastQueueUpdate();
+    launchMatchBatch(batch, 'FULL_8');
+    return true;
+  }
+
+  const readyPlayers = queue.filter((c) => c.ready);
+  if (readyPlayers.length >= MIN_READY_PLAYERS) {
+    const batch = readyPlayers.slice(0, MAX_QUEUE_PLAYERS);
+    broadcastQueueUpdate();
+    launchMatchBatch(batch, 'READY_MATCH');
+    return true;
+  }
+
+  return false;
+}
+
 function startQueueTimer() {
   if (queueInterval) return;
   queueInterval = setInterval(() => {
@@ -206,10 +239,14 @@ function startQueueTimer() {
       stopQueueTimerIfEmpty();
       return;
     }
-    const remainingMs = getQueueRemainingMs();
-    if (remainingMs <= 0) {
-      launchQueuedMatch(queue.length === 1 ? 'NO_PLAYERS_FOUND' : 'TIMEOUT_MATCH');
-    } else {
+    // After 30 seconds in queue, each player is automatically set to READY!
+    const now = Date.now();
+    for (const c of queue) {
+      if (!c.ready && c.joinedQueueAt && now - c.joinedQueueAt >= QUEUE_TIMEOUT_MS) {
+        c.ready = true;
+      }
+    }
+    if (!checkAndLaunchReadyMatch()) {
       broadcastQueueUpdate();
     }
   }, 1000);
@@ -293,6 +330,8 @@ wss.on('connection', (ws) => {
     role: 'duelist',
     preferredTeam: 'CT',
     skinId: 'matte',
+    ready: false,
+    joinedQueueAt: 0,
     roomId: null,
     actorId: null,
     team: null,
@@ -334,17 +373,29 @@ wss.on('connection', (ws) => {
         client.skinId = typeof msg.skinId === 'string' ? msg.skinId.slice(0, 24) : 'matte';
 
         if (!queue.includes(client)) {
+          client.ready = false;
+          client.joinedQueueAt = Date.now();
           queue.push(client);
           if (queue.length === 1) {
             queueStartedAt = Date.now();
-            startQueueTimer();
           }
+          startQueueTimer();
         }
 
-        if (queue.length >= MAX_QUEUE_PLAYERS) {
+        if (!checkAndLaunchReadyMatch()) {
           broadcastQueueUpdate();
-          launchQueuedMatch('FULL_8');
-        } else {
+        }
+        break;
+      }
+
+      case 'queue_ready': {
+        if (!queue.includes(client)) break;
+        client.ready = Boolean(msg.ready);
+        if (!client.ready) {
+          // Reset player's 30s auto-ready countdown if they manually unready
+          client.joinedQueueAt = Date.now();
+        }
+        if (!checkAndLaunchReadyMatch()) {
           broadcastQueueUpdate();
         }
         break;

@@ -80,7 +80,7 @@ export const WEAPONS = {
     price: 2700,
     damage: 23,
     fireRate: 0.12,
-    spread: 0.038,
+    spread: 0.018,
     magSize: 30,
     reserveMax: 90,
     reloadTime: 1.95,
@@ -103,7 +103,7 @@ export const WEAPONS = {
     price: 4200,
     damage: 78,
     fireRate: 1.25,
-    spread: 0.004,
+    spread: 0.002,
     magSize: 5,
     reserveMax: 15,
     reloadTime: 2.35,
@@ -133,7 +133,7 @@ export const UTILITY_ITEMS = [
     name: 'HE FRAG GRENADE',
     category: 'Utility',
     price: 400,
-    desc: 'Thrown explosive (press G). Up to 85 splash damage.'
+    desc: 'Thrown explosive (press G). Wide 9.5m AOE blast, up to 145 damage.'
   }
 ];
 
@@ -146,6 +146,15 @@ export const WEAPON_SKINS = [
 ];
 
 export const AUTO_BUY_PRESETS = [
+  {
+    id: 'pistol',
+    name: 'PISTOL (DEFAULT)',
+    shortLabel: 'PISTOL',
+    desc: 'Start on K-9 Silenced Pistol + Armor (+ Frag)',
+    primary: [],
+    armor: true,
+    grenades: 1
+  },
   {
     id: 'off',
     name: 'OFF (MANUAL)',

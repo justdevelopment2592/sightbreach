@@ -43,11 +43,13 @@ function initApp() {
   const queueTimerEl = document.getElementById('queue-timer');
   const queueProgressBarEl = document.getElementById('queue-progress-bar');
   const queueCountPillEl = document.getElementById('queue-count-pill');
+  const queueReadyPillEl = document.getElementById('queue-ready-pill');
   const queueWsPillEl = document.getElementById('queue-ws-pill');
   const queueSlotsEl = document.getElementById('queue-slots');
   const queueCallsignInput = document.getElementById('queue-callsign-input');
   const queueWsUrlInput = document.getElementById('queue-ws-url-input');
   const btnQueueReconnect = document.getElementById('btn-queue-reconnect');
+  const btnQueueReady = document.getElementById('btn-queue-ready');
   const btnQueueStartAi = document.getElementById('btn-queue-start-ai');
   const btnQueueCancel = document.getElementById('btn-queue-cancel');
   const heroTitleEl = document.getElementById('hero-title');
@@ -323,6 +325,9 @@ function initApp() {
 
   const renderQueueModal = (state) => {
     const count = state?.count ?? 1;
+    const readyCount = state?.readyCount ?? 0;
+    const minReady = state?.minReadyPlayers ?? 2;
+    const yourReady = Boolean(state?.yourReady);
     const maxPlayers = state?.maxPlayers ?? MAX_QUEUE_PLAYERS;
     const remainingSec = state?.remainingSec ?? QUEUE_TIMEOUT_SEC;
     const totalSec = Math.max(1, state?.totalSec ?? QUEUE_TIMEOUT_SEC);
@@ -332,19 +337,29 @@ function initApp() {
       queueStatusTextEl.textContent = state?.status || 'Searching for players...';
     }
     if (queueTimerEl) {
-      queueTimerEl.textContent = formatQueueTime(remainingSec);
-      queueTimerEl.classList.toggle('urgent', remainingSec <= 15);
+      queueTimerEl.textContent = yourReady ? 'READY' : formatQueueTime(remainingSec);
+      queueTimerEl.classList.toggle('urgent', !yourReady && remainingSec <= 10);
     }
     if (queueProgressBarEl) {
-      const pct = Math.max(0, Math.min(100, ((totalSec - remainingSec) / totalSec) * 100));
+      const pct = yourReady
+        ? 100
+        : Math.max(0, Math.min(100, ((totalSec - remainingSec) / totalSec) * 100));
       queueProgressBarEl.style.width = `${pct.toFixed(1)}%`;
     }
     if (queueCountPillEl) {
       queueCountPillEl.textContent = `PLAYERS: ${count} / ${maxPlayers}`;
     }
+    if (queueReadyPillEl) {
+      queueReadyPillEl.textContent = `READY: ${readyCount} / ${minReady}`;
+      queueReadyPillEl.classList.toggle('online', readyCount >= minReady || yourReady);
+    }
+    if (btnQueueReady) {
+      btnQueueReady.textContent = yourReady ? 'READY ✓ (WAIT)' : 'READY UP';
+      btnQueueReady.classList.toggle('is-ready', yourReady);
+    }
     if (queueWsPillEl) {
       const conn = Boolean(state?.serverConnected);
-      queueWsPillEl.textContent = conn ? 'WS: CONNECTED' : 'WS: OFFLINE (AUTO-AI AT 00:00)';
+      queueWsPillEl.textContent = conn ? 'WS: CONNECTED' : 'WS: RECONNECTING...';
       queueWsPillEl.classList.toggle('online', conn);
       queueWsPillEl.classList.toggle('offline', !conn);
     }
@@ -357,12 +372,17 @@ function initApp() {
           const roleDef = AGENT_ROLE_LIST.find((r) => r.id === p.role) || AGENT_ROLE_LIST[0];
           const sideLabel = p.preferredTeam === 'T' ? 'PH' : 'VG';
           const isMe = Boolean(multiplayer.playerId && p.playerId === multiplayer.playerId);
-          slot.className = `queue-slot filled${isMe ? ' is-you' : ''}`;
+          const isReady = Boolean(p.ready);
+          const readyLabel = isReady
+            ? 'READY ✓'
+            : `AUTO-READY ${Math.max(0, Number(p.readyInSec ?? remainingSec))}s`;
+          slot.className = `queue-slot filled${isMe ? ' is-you' : ''}${isReady ? ' is-ready' : ''}`;
           slot.style.setProperty('--slot-color', roleDef.colorCss);
           slot.innerHTML = `
             <span class="q-slot-idx">#${i + 1}${isMe ? ' • YOU' : ''}</span>
             <strong class="q-slot-name">${p.callsign}</strong>
             <span class="q-slot-meta">${roleDef.role} • ${sideLabel}</span>
+            <span class="q-slot-ready-badge${isReady ? ' ready' : ''}">${readyLabel}</span>
           `;
         } else {
           slot.className = 'queue-slot empty';
@@ -432,6 +452,13 @@ function initApp() {
   btnPlay?.addEventListener('click', enterOnlineQueue);
   btnPlayHero?.addEventListener('click', enterOnlineQueue);
   btnPlayAi?.addEventListener('click', () => deploySoloAI());
+
+  btnQueueReady?.addEventListener('click', () => {
+    sound.unlock();
+    const nextReady = !multiplayer.isReady;
+    multiplayer.setReady(nextReady);
+    sound.playChime(nextReady);
+  });
 
   btnQueueStartAi?.addEventListener('click', () => {
     multiplayer.forceStartWithAI('MANUAL_AI');

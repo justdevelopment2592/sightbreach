@@ -70,6 +70,8 @@ export class WorldRenderer {
     this._fpsRecoilPitch = 0;
     this._fpsBobPhase = 0;
     this._fpsBobAmp = 0;
+    this._fpsLandDip = 0;
+    this._fpsSwapTime = 0;
     this._fpsPumpTime = 0;
     this._fpsBoltTime = 0;
     this._fpsCoreFlare = 0;
@@ -2518,8 +2520,9 @@ export class WorldRenderer {
     const angle = actor.angle || 0;
     const stepDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
 
-    // World position & yaw facing strictly along (cos(angle), sin(angle))
-    actor.mesh.position.set(actor.x || 0, 0, actor.z || 0);
+    // World position (including vertical jump height) & yaw facing strictly along (cos(angle), sin(angle))
+    const jumpY = Math.max(0, actor.y || 0);
+    actor.mesh.position.set(actor.x || 0, jumpY, actor.z || 0);
     actor.mesh.rotation.y = -angle;
     actor.mesh.visible = Boolean(visible);
 
@@ -2529,6 +2532,7 @@ export class WorldRenderer {
     if (alive) {
       v.bodyGroup.rotation.set(0, 0, 0);
       v.ringMesh.visible = true;
+      v.ringMesh.position.y = 0.05 - jumpY;
 
       // Dynamic team-relative ring & Valorant Red Enemy Highlight Aura!
       if (v.ringMat) {
@@ -2581,6 +2585,20 @@ export class WorldRenderer {
           v.leftLegRig.kneePivot.rotation.z = -0.65;
           v.rightLegRig.hipPivot.rotation.z = 0.65;
           v.rightLegRig.kneePivot.rotation.z = -0.45;
+        }
+      } else if (jumpY > 0.06) {
+        // Athletic mid-air jump tuck pose!
+        v.bodyGroup.position.y = 0.04;
+        v.bodyGroup.scale.set(bs.x, bs.y, bs.z);
+        if (v.upperBodyGroup) {
+          v.upperBodyGroup.rotation.z = -0.18;
+          v.upperBodyGroup.rotation.y = 0;
+        }
+        if (v.leftLegRig && v.rightLegRig) {
+          v.leftLegRig.hipPivot.rotation.z = 0.52;
+          v.leftLegRig.kneePivot.rotation.z = -0.95;
+          v.rightLegRig.hipPivot.rotation.z = -0.22;
+          v.rightLegRig.kneePivot.rotation.z = -0.78;
         }
       } else {
         v.bodyGroup.scale.set(bs.x, bs.y, bs.z);
@@ -2912,7 +2930,7 @@ export class WorldRenderer {
     this.aimDotMesh.scale.set(dotScale, 1, dotScale);
   }
 
-  setBombPlanted(active, x, z, pulsePhase = 0) {
+  setBombPlanted(active, x, z, pulsePhase = 0, urgency01 = 0) {
     if (!active) {
       this.plantedBombGroup.visible = false;
       this.bombPointLight.intensity = 0;
@@ -2923,15 +2941,26 @@ export class WorldRenderer {
     this.plantedBombGroup.position.set(x, 0.16, z);
 
     const pulse = 0.5 + 0.5 * Math.sin(pulsePhase);
-    this.bombLedMat.color.setRGB(0.45 + pulse * 0.55, 0.06 + pulse * 0.12, 0.06);
-    const ledScale = 0.9 + pulse * 0.55;
+    const crit = Math.max(0, Math.min(1, (urgency01 - 0.72) / 0.28)); // ramps up in last ~10s
+
+    if (crit > 0.05 && pulse > 0.62) {
+      // Final countdown Valorant radianite cyan-white overload flicker
+      this.bombLedMat.color.setRGB(0.25 + pulse * 0.75, 0.88 + pulse * 0.12, 1.0);
+      this.bombPointLight.color.setHex(0x38f2ff);
+      this.bombAlertRingMat.color.setHex(0x38f2ff);
+    } else {
+      this.bombLedMat.color.setRGB(0.45 + pulse * 0.55, 0.06 + pulse * 0.12, 0.06);
+      this.bombPointLight.color.setHex(0xff2222);
+      this.bombAlertRingMat.color.setHex(0xff2e2e);
+    }
+    const ledScale = 0.9 + pulse * (0.55 + crit * 0.65);
     this.bombLedMesh.scale.set(ledScale, ledScale, ledScale);
 
-    this.bombPointLight.intensity = 0.8 + pulse * 4.5;
+    this.bombPointLight.intensity = 0.8 + pulse * (4.5 + crit * 6.5);
 
-    const ringScale = 0.75 + pulse * 0.65;
+    const ringScale = 0.75 + pulse * (0.65 + crit * 1.15);
     this.bombAlertRing.scale.set(ringScale, 1, ringScale);
-    this.bombAlertRingMat.opacity = 0.18 + pulse * 0.48;
+    this.bombAlertRingMat.opacity = 0.18 + pulse * (0.48 + crit * 0.3);
   }
 
   spawnTracer(x0, z0, x1, z1, color = 0x4ef4ff, weaponId = 'rifle', y0 = 1.18, y1 = 1.18) {
@@ -3284,21 +3313,21 @@ export class WorldRenderer {
       mesh: coreMesh,
       material: coreMat,
       age: 0,
-      duration: 0.34,
-      maxScale: 3.1
+      duration: 0.42,
+      maxScale: 5.2
     });
 
     // Outer fiery blast sphere
     const fireMat = new THREE.MeshBasicMaterial({
       color: 0xff5a1f,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.86,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
     const fireMesh = new THREE.Mesh(this.blastSphereGeo, fireMat);
-    fireMesh.position.set(x, 0.65, z);
-    fireMesh.scale.set(0.5, 0.5, 0.5);
+    fireMesh.position.set(x, 0.72, z);
+    fireMesh.scale.set(0.65, 0.65, 0.65);
     this.scene.add(fireMesh);
 
     this.effects.push({
@@ -3306,15 +3335,16 @@ export class WorldRenderer {
       mesh: fireMesh,
       material: fireMat,
       age: 0,
-      duration: 0.48,
-      maxScale: 4.5
+      duration: 0.58,
+      maxScale: 7.6
     });
 
-    // Expanding ground shockwave ring
-    this.spawnSoundRing(x, z, 0xff8433, 5.8);
+    // Dual expanding ground shockwave rings matching full 9.5m AOE
+    this.spawnSoundRing(x, z, 0xff8433, 9.5);
+    this.spawnSoundRing(x, z, 0xffd066, 6.2);
 
     // Fiery spark burst
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 24; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: i % 2 === 0 ? 0xffbb44 : 0xff5522,
         transparent: true,
@@ -3323,11 +3353,11 @@ export class WorldRenderer {
         depthWrite: false
       });
       const mesh = new THREE.Mesh(this.sparkGeo, mat);
-      mesh.position.set(x, 0.55, z);
+      mesh.position.set(x, 0.65, z);
       const a = Math.random() * Math.PI * 2;
-      const spd = 4.5 + Math.random() * 8.5;
+      const spd = 6.5 + Math.random() * 11.5;
       mesh.rotation.y = -a;
-      mesh.scale.set(1.5, 1.5, 1.8);
+      mesh.scale.set(1.8, 1.8, 2.2);
       this.scene.add(mesh);
 
       this.effects.push({
@@ -3335,16 +3365,324 @@ export class WorldRenderer {
         mesh,
         material: mat,
         vx: Math.cos(a) * spd,
-        vy: 3.2 + Math.random() * 5.4,
+        vy: 3.8 + Math.random() * 6.5,
         vz: Math.sin(a) * spd,
         age: 0,
-        duration: 0.35 + Math.random() * 0.22
+        duration: 0.42 + Math.random() * 0.28
       });
     }
 
     // Pulse reusable explosion point light
-    this.explosionLight.position.set(x, 2.0, z);
-    this.explosionLight.intensity = 14;
+    this.explosionLight.color.setHex(0xff6b24);
+    this.explosionLight.position.set(x, 2.4, z);
+    this.explosionLight.intensity = 22;
+  }
+
+  /**
+   * Iconic Valorant Spike-style 3D Detonation Animation:
+   *  - Phase 1 (0.00s - 0.25s): High-energy white-cyan implosion & inward suction streaks
+   *  - Phase 2 (0.24s - 3.60s): Expanding obsidian dark-matter dome + crackling cyan geodesic energy shell
+   *                             + sky-piercing radianite pillar + dual ground shockwaves + floating shards
+   */
+  spawnSpikeDetonation(x, z) {
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+    const geos = [];
+    const mats = [];
+
+    // 1. Singularity implosion orb (compresses tightly before erupting)
+    const implosionGeo = new THREE.SphereGeometry(1, 20, 14);
+    const implosionMat = new THREE.MeshBasicMaterial({
+      color: 0xe6ffff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const implosionMesh = new THREE.Mesh(implosionGeo, implosionMat);
+    implosionMesh.position.y = 0.85;
+    implosionMesh.scale.set(2.4, 2.4, 2.4);
+    implosionMesh.renderOrder = 22;
+    group.add(implosionMesh);
+    geos.push(implosionGeo);
+    mats.push(implosionMat);
+
+    // 2. Inward suction energy streaks (pulled into Core during implosion phase)
+    const streakGeo = new THREE.BoxGeometry(0.065, 0.065, 1.5);
+    const streakMat = new THREE.MeshBasicMaterial({
+      color: 0x7ef9ff,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    geos.push(streakGeo);
+    mats.push(streakMat);
+    const streaks = [];
+    for (let i = 0; i < 18; i++) {
+      const m = new THREE.Mesh(streakGeo, streakMat);
+      const theta = (i / 18) * Math.PI * 2 + Math.random() * 0.25;
+      const phi = 0.25 + Math.random() * 1.05;
+      const startR = 3.8 + Math.random() * 3.2;
+      const dx = Math.cos(theta) * Math.sin(phi);
+      const dy = Math.cos(phi);
+      const dz = Math.sin(theta) * Math.sin(phi);
+      m.position.set(dx * startR, 0.85 + dy * startR, dz * startR);
+      m.lookAt(0, 0.85, 0);
+      group.add(m);
+      streaks.push({ mesh: m, dx, dy, dz, startR });
+    }
+
+    // 3. Iconic Valorant Dark-Matter / Obsidian Void Sphere (DoubleSide so engulfing FPS camera looks dramatic!)
+    const voidGeo = new THREE.SphereGeometry(1, 36, 24);
+    const voidMat = new THREE.MeshBasicMaterial({
+      color: 0x050918,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const voidDome = new THREE.Mesh(voidGeo, voidMat);
+    voidDome.position.y = 0.55;
+    voidDome.scale.set(0.01, 0.01, 0.01);
+    voidDome.renderOrder = 18;
+    group.add(voidDome);
+    geos.push(voidGeo);
+    mats.push(voidMat);
+
+    // 4. Outer Radiant Electric-Cyan Plasma Shell
+    const plasmaGeo = new THREE.SphereGeometry(1.012, 32, 20);
+    const plasmaMat = new THREE.MeshBasicMaterial({
+      color: 0x22e8ff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const plasmaShell = new THREE.Mesh(plasmaGeo, plasmaMat);
+    plasmaShell.position.y = 0.55;
+    plasmaShell.scale.set(0.01, 0.01, 0.01);
+    plasmaShell.renderOrder = 19;
+    group.add(plasmaShell);
+    geos.push(plasmaGeo);
+    mats.push(plasmaMat);
+
+    // 5. Crisp Geodesic Energy Lattice Wireframe Sphere (Valorant radiant fracture grid!)
+    const gridGeo = new THREE.SphereGeometry(1.022, 16, 12);
+    const gridMat = new THREE.MeshBasicMaterial({
+      color: 0xa6fcff,
+      wireframe: true,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const gridShell = new THREE.Mesh(gridGeo, gridMat);
+    gridShell.position.y = 0.55;
+    gridShell.scale.set(0.01, 0.01, 0.01);
+    gridShell.renderOrder = 20;
+    group.add(gridShell);
+    geos.push(gridGeo);
+    mats.push(gridMat);
+
+    // 6. Inner Blinding White-Cyan Core Flash
+    const flashGeo = new THREE.SphereGeometry(0.72, 22, 14);
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const coreFlash = new THREE.Mesh(flashGeo, flashMat);
+    coreFlash.position.y = 0.85;
+    coreFlash.scale.set(0.01, 0.01, 0.01);
+    coreFlash.renderOrder = 21;
+    group.add(coreFlash);
+    geos.push(flashGeo);
+    mats.push(flashMat);
+
+    // 7. Towering Sky-Piercing Radianite Beam (visible from anywhere on the map)
+    const pillarOuterGeo = new THREE.CylinderGeometry(0.7, 2.35, 34, 18, 1, true);
+    const pillarOuterMat = new THREE.MeshBasicMaterial({
+      color: 0x16c8ff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const pillarOuter = new THREE.Mesh(pillarOuterGeo, pillarOuterMat);
+    pillarOuter.position.y = 17.0;
+    pillarOuter.renderOrder = 19;
+    group.add(pillarOuter);
+    geos.push(pillarOuterGeo);
+    mats.push(pillarOuterMat);
+
+    const pillarInnerGeo = new THREE.CylinderGeometry(0.18, 0.78, 36, 12, 1, true);
+    const pillarInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xeaffff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const pillarInner = new THREE.Mesh(pillarInnerGeo, pillarInnerMat);
+    pillarInner.position.y = 18.0;
+    pillarInner.renderOrder = 20;
+    group.add(pillarInner);
+    geos.push(pillarInnerGeo);
+    mats.push(pillarInnerMat);
+
+    // 8. Dual Razor-Sharp Ground Shockwave Rings (white leading edge + electric cyan secondary wave)
+    const ring1Geo = new THREE.RingGeometry(0.86, 1.0, 48);
+    ring1Geo.rotateX(-Math.PI / 2);
+    const ring1Mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const shockRing1 = new THREE.Mesh(ring1Geo, ring1Mat);
+    shockRing1.position.y = 0.16;
+    shockRing1.renderOrder = 21;
+    group.add(shockRing1);
+    geos.push(ring1Geo);
+    mats.push(ring1Mat);
+
+    const ring2Geo = new THREE.RingGeometry(0.72, 1.0, 48);
+    ring2Geo.rotateX(-Math.PI / 2);
+    const ring2Mat = new THREE.MeshBasicMaterial({
+      color: 0x22e8ff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const shockRing2 = new THREE.Mesh(ring2Geo, ring2Mat);
+    shockRing2.position.y = 0.13;
+    shockRing2.renderOrder = 20;
+    group.add(shockRing2);
+    geos.push(ring2Geo);
+    mats.push(ring2Mat);
+
+    // 9. Scorched Obsidian + Radianite Crater Disc on site floor
+    const craterGeo = new THREE.CircleGeometry(1, 32);
+    craterGeo.rotateX(-Math.PI / 2);
+    const craterMat = new THREE.MeshBasicMaterial({
+      color: 0x061224,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false
+    });
+    const craterMesh = new THREE.Mesh(craterGeo, craterMat);
+    craterMesh.position.y = 0.06;
+    craterMesh.renderOrder = 7;
+    group.add(craterMesh);
+    geos.push(craterGeo);
+    mats.push(craterMat);
+
+    // 10. Floating Low-Gravity Dark-Radianite & Cyan Energy Shards erupting outward
+    const shardGeo = new THREE.OctahedronGeometry(0.24, 0);
+    const shardDarkMat = new THREE.MeshBasicMaterial({
+      color: 0x0d1b36,
+      transparent: true,
+      opacity: 0
+    });
+    const shardGlowMat = new THREE.MeshBasicMaterial({
+      color: 0x5ef6ff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    geos.push(shardGeo);
+    mats.push(shardDarkMat, shardGlowMat);
+
+    const shards = [];
+    for (let i = 0; i < 28; i++) {
+      const isGlow = i % 2 === 0;
+      const m = new THREE.Mesh(shardGeo, isGlow ? shardGlowMat : shardDarkMat);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 6.0 + Math.random() * 14.5;
+      const vy = 2.8 + Math.random() * 8.5;
+      m.position.set(0, 0.65, 0);
+      m.scale.set(
+        0.55 + Math.random() * 1.15,
+        0.85 + Math.random() * 1.6,
+        0.45 + Math.random() * 0.9
+      );
+      m.visible = false;
+      group.add(m);
+      shards.push({
+        mesh: m,
+        vx: Math.cos(ang) * spd,
+        vy,
+        vz: Math.sin(ang) * spd,
+        rx: (Math.random() - 0.5) * 9,
+        ry: (Math.random() - 0.5) * 9
+      });
+    }
+
+    this.scene.add(group);
+
+    // Flash reusable explosion light in electric radianite cyan
+    this.explosionLight.color.setHex(0x38f2ff);
+    this.explosionLight.position.set(x, 4.5, z);
+    this.explosionLight.intensity = 18;
+
+    this.effects.push({
+      type: 'spikeDetonation',
+      mesh: group,
+      geos,
+      mats,
+      age: 0,
+      duration: 3.6,
+      x,
+      z,
+      implosionMesh,
+      implosionMat,
+      streaks,
+      streakMat,
+      voidDome,
+      voidMat,
+      plasmaShell,
+      plasmaMat,
+      gridShell,
+      gridMat,
+      coreFlash,
+      flashMat,
+      pillarOuter,
+      pillarOuterMat,
+      pillarInner,
+      pillarInnerMat,
+      shockRing1,
+      ring1Mat,
+      shockRing2,
+      ring2Mat,
+      craterMesh,
+      craterMat,
+      shards,
+      shardDarkMat,
+      shardGlowMat,
+      blastTriggered: false
+    });
+  }
+
+  clearSpikeDetonations() {
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      const fx = this.effects[i];
+      if (fx.type !== 'spikeDetonation') continue;
+      this.scene.remove(fx.mesh);
+      if (fx.geos) fx.geos.forEach((g) => g.dispose());
+      if (fx.mats) fx.mats.forEach((m) => m.dispose());
+      this.effects.splice(i, 1);
+    }
   }
 
   // =========================================================================
@@ -3849,11 +4187,112 @@ export class WorldRenderer {
       } else if (fx.type === 'bloodDecal') {
         // Stay crisp for most of lifetime, then fade smoothly over final 2 seconds
         fx.material.opacity = t > 0.75 ? ((1 - t) / 0.25) * 0.86 : 0.86;
+      } else if (fx.type === 'spikeDetonation') {
+        const dropTime = 0.25;
+        if (fx.age < dropTime) {
+          // PHASE 1: Implosion — energy compresses tightly into the Core
+          const p = fx.age / dropTime;
+          const inv = 1 - p;
+          const orbScale = 0.22 + inv * inv * 2.25;
+          fx.implosionMesh.scale.set(orbScale, orbScale, orbScale);
+          fx.implosionMat.opacity = 0.4 + p * 0.6;
+          fx.streakMat.opacity = 0.95 * (1 - p * 0.25);
+          for (let s = 0; s < fx.streaks.length; s++) {
+            const st = fx.streaks[s];
+            const r = st.startR * (1 - p * 0.92);
+            st.mesh.position.set(st.dx * r, 0.85 + st.dy * r, st.dz * r);
+          }
+          this.explosionLight.color.setHex(0x6ef7ff);
+          this.explosionLight.position.set(fx.x, 2.2, fx.z);
+          this.explosionLight.intensity = 12 + p * 26;
+        } else {
+          // PHASE 2: Iconic Valorant Dark-Matter Dome Expansion!
+          if (!fx.blastTriggered) {
+            fx.blastTriggered = true;
+            fx.implosionMesh.visible = false;
+            for (let s = 0; s < fx.streaks.length; s++) fx.streaks[s].mesh.visible = false;
+            for (let s = 0; s < fx.shards.length; s++) fx.shards[s].mesh.visible = true;
+            this.explosionLight.color.setHex(0x38f2ff);
+            this.explosionLight.position.set(fx.x, 6.0, fx.z);
+            this.explosionLight.intensity = 42;
+            this.addScreenShake(1.15);
+          }
+
+          const bt = Math.min(1, (fx.age - dropTime) / (fx.duration - dropTime));
+          // Sharp Valorant expansion curve: blasts outward fast, then hovers ominously and dissolves
+          const expandEase = 1 - Math.pow(1 - Math.min(1, bt / 0.58), 3);
+          const domeR = 0.5 + expandEase * 21.5;
+
+          // Fade out cleanly over the last 28%
+          const tailFade = bt > 0.72 ? Math.max(0, (1 - bt) / 0.28) : 1;
+
+          // Dark obsidian void sphere
+          fx.voidDome.scale.set(domeR, domeR * 0.92, domeR);
+          fx.voidMat.opacity = 0.86 * tailFade;
+
+          // Outer electric cyan plasma shell
+          fx.plasmaShell.scale.set(domeR * 1.015, domeR * 0.935, domeR * 1.015);
+          fx.plasmaMat.opacity = (0.34 + 0.12 * Math.sin(fx.age * 28)) * tailFade;
+
+          // Crackling geodesic wireframe lattice
+          fx.gridShell.scale.set(domeR * 1.028, domeR * 0.95, domeR * 1.028);
+          fx.gridShell.rotation.y += step * 0.55;
+          fx.gridShell.rotation.x += step * 0.22;
+          fx.gridMat.opacity = Math.max(0, (1 - bt * 0.85) * 0.72 * tailFade);
+
+          // Inner white flash burst (fast intense flash at the drop)
+          const flashP = Math.min(1, bt / 0.16);
+          const flashScale = 0.8 + flashP * 11.5;
+          fx.coreFlash.scale.set(flashScale, flashScale, flashScale);
+          fx.flashMat.opacity = Math.max(0, (1 - flashP) * 0.96);
+
+          // Sky-piercing vertical radianite beam
+          const beamFade = Math.max(0, 1 - Math.pow(bt, 1.35));
+          const beamWidth = 0.65 + (1 - beamFade) * 2.4;
+          fx.pillarOuter.scale.set(beamWidth, 1, beamWidth);
+          fx.pillarOuterMat.opacity = beamFade * 0.65;
+          fx.pillarInner.scale.set(0.45 + beamFade * 0.9, 1, 0.45 + beamFade * 0.9);
+          fx.pillarInnerMat.opacity = Math.max(0, (1 - Math.min(1, bt * 1.6)) * 0.92);
+
+          // Dual razor-sharp ground shockwave rings racing ahead of dome
+          const r1P = Math.min(1, bt / 0.42);
+          const r1Rad = 0.8 + (1 - Math.pow(1 - r1P, 3)) * 27.5;
+          fx.shockRing1.scale.set(r1Rad, 1, r1Rad);
+          fx.ring1Mat.opacity = Math.max(0, (1 - r1P) * 0.95);
+
+          const r2P = Math.min(1, bt / 0.65);
+          const r2Rad = 0.5 + (1 - Math.pow(1 - r2P, 2.6)) * 24.5;
+          fx.shockRing2.scale.set(r2Rad, 1, r2Rad);
+          fx.ring2Mat.opacity = Math.max(0, (1 - r2P) * 0.78);
+
+          // Scorched crater disc expanding beneath Core
+          const craterR = 0.8 + expandEase * 10.5;
+          fx.craterMesh.scale.set(craterR, 1, craterR);
+          fx.craterMat.opacity = 0.68 * tailFade;
+
+          // Low-gravity floating obsidian & glowing cyan shards
+          fx.shardDarkMat.opacity = 0.92 * tailFade;
+          fx.shardGlowMat.opacity = 0.95 * tailFade;
+          const drag = Math.exp(-1.55 * step);
+          for (let s = 0; s < fx.shards.length; s++) {
+            const sh = fx.shards[s];
+            sh.vx *= drag;
+            sh.vz *= drag;
+            sh.vy = sh.vy * drag - 1.6 * step; // eerie low-gravity Valorant float!
+            sh.mesh.position.x += sh.vx * step;
+            sh.mesh.position.y = Math.max(0.22, sh.mesh.position.y + sh.vy * step);
+            sh.mesh.position.z += sh.vz * step;
+            sh.mesh.rotation.x += sh.rx * step;
+            sh.mesh.rotation.y += sh.ry * step;
+          }
+        }
       }
 
       if (fx.age >= fx.duration) {
         this.scene.remove(fx.mesh);
         if (fx.material) fx.material.dispose();
+        if (fx.geos) fx.geos.forEach((g) => g.dispose());
+        if (fx.mats) fx.mats.forEach((m) => m.dispose());
         this.effects.splice(i, 1);
       }
     }
@@ -3891,6 +4330,14 @@ export class WorldRenderer {
     this.camera.lookAt(this.camFocus.x + sx * 0.35, 0, this.camFocus.z + sz * 0.35);
   }
 
+  triggerFPSLandDip(strength = 0.12) {
+    this._fpsLandDip = Math.min(0.22, Math.max(this._fpsLandDip || 0, strength));
+  }
+
+  triggerFPSSwap() {
+    this._fpsSwapTime = 0.24;
+  }
+
   updateFPSCamera(viewer, opts = {}, dt = 0.016) {
     if (!viewer) return;
     const step = Math.min(Math.max(dt || 0, 0), 0.1);
@@ -3910,11 +4357,18 @@ export class WorldRenderer {
     const speed = Math.hypot(viewer.vx || 0, viewer.vz || 0);
     this._fpsTime += step;
 
-    // Smooth walk head-bob & weapon sway
-    const targetBob = speed > 0.6 && viewer.alive ? Math.min(1, speed / 6.6) : 0;
+    // Smooth walk head-bob & weapon sway (pauses while airborne)
+    const jumpY = Math.max(0, viewer.y || 0);
+    const isAirborne = jumpY > 0.05;
+    const targetBob = !isAirborne && speed > 0.6 && viewer.alive ? Math.min(1, speed / 6.6) : 0;
     this._fpsBobAmp += (targetBob - this._fpsBobAmp) * Math.min(1, step * 10);
     if (this._fpsBobAmp > 0.01) {
       this._fpsBobPhase += step * (8.5 + this._fpsBobAmp * 2.5);
+    }
+    if (this._fpsLandDip > 0.0005) {
+      this._fpsLandDip *= Math.exp(-15 * step);
+    } else {
+      this._fpsLandDip = 0;
     }
 
     // Weapon-tuned recoil recovery (snappy for Rifle, heavy dramatic recovery for Shotgun/Sniper)
@@ -3925,10 +4379,11 @@ export class WorldRenderer {
     if (this._fpsRecoilZ < 0.0005) this._fpsRecoilZ = 0;
     if (this._fpsRecoilPitch < 0.0005) this._fpsRecoilPitch = 0;
 
-    // Decay Ion core flare + pump/bolt mechanical timers
+    // Decay Ion core flare + pump/bolt/swap mechanical timers
     this._fpsCoreFlare *= Math.exp(-9.5 * step);
     if (this._fpsPumpTime > 0) this._fpsPumpTime = Math.max(0, this._fpsPumpTime - step);
     if (this._fpsBoltTime > 0) this._fpsBoltTime = Math.max(0, this._fpsBoltTime - step);
+    if (this._fpsSwapTime > 0) this._fpsSwapTime = Math.max(0, this._fpsSwapTime - step);
 
     // Camera shake decay
     let shakePitch = 0;
@@ -3950,8 +4405,12 @@ export class WorldRenderer {
       this.camera.updateProjectionMatrix();
     }
 
-    // Eye position (slightly forward so body/helmet never blocks view)
-    const eyeY = 1.66 + Math.sin(this._fpsBobPhase * 2) * 0.035 * this._fpsBobAmp * (isAds ? 0.25 : 1);
+    // Eye position (slightly forward so body/helmet never blocks view; includes jump elevation & land dip!)
+    const eyeY =
+      1.66 +
+      jumpY -
+      (this._fpsLandDip || 0) +
+      Math.sin(this._fpsBobPhase * 2) * 0.035 * this._fpsBobAmp * (isAds ? 0.25 : 1);
     const fwdX = Math.cos(viewer.angle);
     const fwdZ = Math.sin(viewer.angle);
     this.camera.position.set(viewer.x + fwdX * 0.14, eyeY, viewer.z + fwdZ * 0.14);
@@ -3980,11 +4439,17 @@ export class WorldRenderer {
       const [restX, restY, restZ] = this._fpsRestPos || [0.22, -0.21, -0.44];
       const [adsX, adsY, adsZ] = this._fpsAdsPos || [0.0, -0.115, -0.33];
 
+      const jumpWeaponOffset =
+        Math.max(-0.026, Math.min(0.022, -(viewer.vy || 0) * 0.0036)) - (this._fpsLandDip || 0) * 0.18;
+      const swapT = this._fpsSwapTime > 0 ? this._fpsSwapTime / 0.24 : 0;
+      const swapDip = Math.sin(swapT * Math.PI);
       let gx = restX + (adsX - restX) * this._fpsAdsBlend + bobX;
-      let gy = restY + (adsY - restY) * this._fpsAdsBlend + bobY;
+      let gy = restY + (adsY - restY) * this._fpsAdsBlend + bobY + jumpWeaponOffset - swapDip * 0.14;
       let gz = restZ + (adsZ - restZ) * this._fpsAdsBlend + this._fpsRecoilZ;
 
-      let rotX = this._fpsRecoilPitch * (weaponId === 'sniper' ? 2.6 : weaponId === 'shotgun' ? 2.35 : 1.75);
+      let rotX =
+        this._fpsRecoilPitch * (weaponId === 'sniper' ? 2.6 : weaponId === 'shotgun' ? 2.35 : 1.75) -
+        swapDip * 0.42;
       let rotY = 0;
       let rotZ = 0;
 

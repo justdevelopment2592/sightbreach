@@ -42,16 +42,20 @@ export class AdAndProfileManager {
       breacher: 'short_range',
       eco: 'off'
     };
-    const validPresets = new Set(['off', 'long_range', 'short_range', 'rifles']);
+    const validPresets = new Set(['pistol', 'off', 'long_range', 'short_range', 'rifles']);
     const validRoles = new Set(['duelist', 'controller', 'initiator', 'sentinel']);
 
     try {
       const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        let preset = parsed.autoBuyPreset || 'rifles';
+        let preset = parsed.autoBuyPreset || 'pistol';
         if (legacyPresetMap[preset]) preset = legacyPresetMap[preset];
-        if (!validPresets.has(preset)) preset = 'rifles';
+        // One-time migration from legacy default Carbine ('rifles') -> default Pistol ('pistol')
+        if (!parsed.defaultWeaponV2 && preset === 'rifles') {
+          preset = 'pistol';
+        }
+        if (!validPresets.has(preset)) preset = 'pistol';
         const agentRole = validRoles.has(parsed.agentRole) ? parsed.agentRole : 'duelist';
         return {
           coins: 150,
@@ -61,6 +65,7 @@ export class AdAndProfileManager {
           unlockedSkins: ['matte'],
           activeSkin: 'matte',
           ...parsed,
+          defaultWeaponV2: true,
           autoBuyPreset: preset,
           agentRole
         };
@@ -75,7 +80,8 @@ export class AdAndProfileManager {
       kills: 0,
       unlockedSkins: ['matte'],
       activeSkin: 'matte',
-      autoBuyPreset: 'rifles',
+      defaultWeaponV2: true,
+      autoBuyPreset: 'pistol',
       agentRole: 'duelist'
     };
   }

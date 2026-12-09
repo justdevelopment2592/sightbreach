@@ -2,7 +2,7 @@ import http from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 
 const PORT = Number(process.env.PORT || 8787);
-const MAX_QUEUE_PLAYERS = Math.max(2, Math.min(7, Number(process.env.MAX_QUEUE_PLAYERS || 7)));
+const MAX_QUEUE_PLAYERS = Math.max(2, Math.min(8, Number(process.env.MAX_QUEUE_PLAYERS || 8)));
 const QUEUE_TIMEOUT_MS = Math.max(5_000, Number(process.env.QUEUE_TIMEOUT_MS || 120_000)); // 2 minutes default
 
 const VALID_ROLES = new Set(['duelist', 'controller', 'initiator', 'sentinel']);
@@ -89,9 +89,8 @@ function removeFromQueue(client) {
 }
 
 function assignBalancedRoster(members) {
-  // Up to 6 humans -> balanced 3v3 (bots fill empty slots)
-  // 7 humans -> balanced 4v4 (4 humans vs 3 humans + 1 AI bot)
-  const teamSize = members.length > 6 ? 4 : 3;
+  // Always balanced 4v4 (8 total slots: up to 8 human players + AI bots filling remaining slots)
+  const teamSize = 4;
   const ctMembers = [];
   const tMembers = [];
 
@@ -134,7 +133,7 @@ function assignBalancedRoster(members) {
 function launchQueuedMatch(reason) {
   if (queue.length === 0) return;
 
-  // Slice up to MAX_QUEUE_PLAYERS (7) into one match room
+  // Slice up to MAX_QUEUE_PLAYERS (8) into one match room
   const batch = queue.splice(0, MAX_QUEUE_PLAYERS);
   if (queue.length > 0) {
     queueStartedAt = Date.now();
@@ -344,7 +343,7 @@ wss.on('connection', (ws) => {
 
         if (queue.length >= MAX_QUEUE_PLAYERS) {
           broadcastQueueUpdate();
-          launchQueuedMatch('FULL_7');
+          launchQueuedMatch('FULL_8');
         } else {
           broadcastQueueUpdate();
         }

@@ -40,7 +40,7 @@ const MAX_CASH = 16000;
 const VISION_FOV = (122 * Math.PI) / 180;
 const VISION_RANGE = 32.0;
 
-const BOT_CALLSIGNS = ['VIPER', 'GHOST', 'ROOK', 'KESTREL', 'BLITZ'];
+const BOT_CALLSIGNS = ['VIPER', 'GHOST', 'ROOK', 'KESTREL', 'BLITZ', 'WRAITH', 'APEX'];
 
 function normalizeAngle(a) {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -79,7 +79,7 @@ export class StrikeOpsEngine {
       enabled: false,
       isHost: false,
       roomId: null,
-      teamSize: 3,
+      teamSize: 4,
       localActorId: null,
       rosterMap: new Map(),
       remoteInputs: new Map(),
@@ -416,11 +416,11 @@ export class StrikeOpsEngine {
     this.net.enabled = false;
     this.net.isHost = false;
     this.net.roomId = null;
-    this.net.teamSize = 3;
+    this.net.teamSize = 4;
     this.net.localActorId = null;
     this.net.rosterMap.clear();
     this.net.remoteInputs.clear();
-    this.hud?.setTeamSize?.(3);
+    this.hud?.setTeamSize?.(4);
 
     this.playerTeam = playerTeam === 'T' ? 'T' : 'CT';
     if (playerRole && AGENT_ROLES[playerRole]) {
@@ -445,7 +445,7 @@ export class StrikeOpsEngine {
     this.sound?.unlock();
     this._cleanupMatchEntities();
 
-    const teamSize = Math.max(3, Math.min(4, Number(matchConfig?.teamSize) || 3));
+    const teamSize = Math.max(3, Math.min(4, Number(matchConfig?.teamSize) || 4));
     this.net.enabled = true;
     this.net.isHost = Boolean(matchConfig?.isHost);
     this.net.roomId = matchConfig?.roomId || null;
@@ -559,11 +559,11 @@ export class StrikeOpsEngine {
     this.net.enabled = false;
     this.net.isHost = false;
     this.net.roomId = null;
-    this.net.teamSize = 3;
+    this.net.teamSize = 4;
     this.net.localActorId = null;
     this.net.rosterMap.clear();
     this.net.remoteInputs.clear();
-    this.hud?.setTeamSize?.(3);
+    this.hud?.setTeamSize?.(4);
     this.phase = 'MENU';
     this.mouse.down = false;
     this.interactHeld = false;
@@ -981,7 +981,7 @@ export class StrikeOpsEngine {
 
   _createMatchActors() {
     let callsignIdx = 0;
-    const teamSize = this.net.enabled ? this.net.teamSize : 3;
+    const teamSize = this.net.enabled ? this.net.teamSize : 4;
 
     const createTeam = (team) => {
       // Assign balanced operator roles (human players keep chosen roles; bots fill complementary roles)

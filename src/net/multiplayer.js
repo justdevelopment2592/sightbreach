@@ -1,7 +1,7 @@
 const STORAGE_WS_KEY = 'sightbreach_ws_url';
 const STORAGE_CALLSIGN_KEY = 'sightbreach_callsign';
 export const DEFAULT_PROD_WS_URL = 'wss://sightbreach-ws.onrender.com';
-export const MAX_QUEUE_PLAYERS = 7;
+export const MAX_QUEUE_PLAYERS = 8;
 export const QUEUE_TIMEOUT_SEC = 120; // 2 minutes
 
 function isLocalHostname(host) {

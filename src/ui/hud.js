@@ -117,10 +117,10 @@ export class HUDController {
       autoFire: true
     };
 
-    // Pre-create alive indicator dots per team (3v3 default, dynamically resized for 4v4 online)
-    this.teamSize = 3;
-    this.ctDots = this._initAliveDots(this.aliveCTEl, 3);
-    this.tDots = this._initAliveDots(this.aliveTEl, 3);
+    // Pre-create alive indicator dots per team (4v4 = 8 total players)
+    this.teamSize = 4;
+    this.ctDots = this._initAliveDots(this.aliveCTEl, 4);
+    this.tDots = this._initAliveDots(this.aliveTEl, 4);
 
     // Close buy menu handlers
     this.btnCloseBuy?.addEventListener('click', () => this.closeBuyMenu());

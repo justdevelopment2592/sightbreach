@@ -8,6 +8,6 @@ services:
     healthCheckPath: /health
     envVars:
       - key: MAX_QUEUE_PLAYERS
-        value: "7"
+        value: "8"
       - key: QUEUE_TIMEOUT_MS
         value: "120000"

@@ -35,10 +35,10 @@ const GRENADE_FUSE = 1.35;
 const GRENADE_RADIUS = 6.0;
 const GRENADE_MAX_DMG = 85;
 const MAX_GRENADES = 2;
-const STARTING_CASH = 1250;
+const STARTING_CASH = 4500;
 const MAX_CASH = 16000;
-const VISION_FOV = (122 * Math.PI) / 180;
-const VISION_RANGE = 32.0;
+const VISION_FOV = (138 * Math.PI) / 180;
+const VISION_RANGE = 165.0; // Full-map visual POV (independent of weapon fire range!)
 
 const BOT_CALLSIGNS = ['VIPER', 'GHOST', 'ROOK', 'KESTREL', 'BLITZ', 'WRAITH', 'APEX'];
 
@@ -103,6 +103,13 @@ export class StrikeOpsEngine {
     this.autoBuyPreset = this.adManager?.profile?.autoBuyPreset || 'rifles';
     this.playerRole = this.adManager?.profile?.agentRole || 'duelist';
     this.autoAimEnabled = true;
+    this.cameraMode = 'fps';
+    this.fps = {
+      pitch: 0,
+      ads: false,
+      sensitivity: 0.0023,
+      touchFiring: false
+    };
 
     // Entities
     this.actors = [];
@@ -133,6 +140,8 @@ export class StrikeOpsEngine {
     // Input state
     this.keys = new Set();
     this.crosshairEl = document.getElementById('tactical-crosshair');
+    this.fpsCrosshairEl = document.getElementById('fps-crosshair');
+    this.sniperScopeEl = document.getElementById('sniper-scope');
     this.pointerLocked = false;
     this.mouse = {
       clientX: window.innerWidth * 0.5,
@@ -266,6 +275,8 @@ export class StrikeOpsEngine {
         this.setAlliedStrategy('FOLLOW');
       } else if (e.code === 'KeyV') {
         this.setAlliedStrategy('HOLD');
+      } else if (e.code === 'KeyP') {
+        this.toggleCameraMode();
       }
     });
 
@@ -289,13 +300,15 @@ export class StrikeOpsEngine {
         this.canvas && document.pointerLockElement === this.canvas
       );
       if (this.crosshairEl) {
-        this.crosshairEl.classList.toggle('hidden', !this.pointerLocked);
-        if (this.pointerLocked) {
+        const showTopCrosshair = this.pointerLocked && this.cameraMode === 'topdown';
+        this.crosshairEl.classList.toggle('hidden', !showTopCrosshair);
+        if (showTopCrosshair) {
           this.crosshairEl.style.transform = `translate3d(${this.mouse.clientX}px, ${this.mouse.clientY}px, 0)`;
         }
       }
       if (!this.pointerLocked) {
         this.mouse.down = false;
+        this.fps.ads = false;
       }
     });
 
@@ -315,7 +328,18 @@ export class StrikeOpsEngine {
       ) {
         return;
       }
-      if (this.pointerLocked) {
+      if (this.cameraMode === 'fps' && this.pointerLocked) {
+        const inGameplay =
+          this.phase === 'BUY_PHASE' ||
+          this.phase === 'LIVE' ||
+          this.phase === 'BOMB_PLANTED';
+        if (inGameplay && this.player && this.player.alive && !this.hud?.isBuyMenuOpen()) {
+          const adsScale = this.fps.ads ? 0.55 : 1.0;
+          const sens = this.fps.sensitivity * adsScale;
+          this.player.angle = normalizeAngle(this.player.angle + (e.movementX || 0) * sens);
+          this.fps.pitch = Math.max(-0.68, Math.min(0.68, this.fps.pitch - (e.movementY || 0) * sens));
+        }
+      } else if (this.pointerLocked) {
         const clamped = clampCursorToCanvas(
           this.mouse.clientX + (e.movementX || 0),
           this.mouse.clientY + (e.movementY || 0)
@@ -336,7 +360,6 @@ export class StrikeOpsEngine {
 
     if (this.canvas) {
       this.canvas.addEventListener('mousedown', (e) => {
-        if (e.button !== 0) return;
         if (
           e.sourceCapabilities?.firesTouchEvents ||
           performance.now() - this._lastTouchTs < 900 ||
@@ -344,6 +367,26 @@ export class StrikeOpsEngine {
         ) {
           return;
         }
+        const inGameplay =
+          this.phase === 'BUY_PHASE' ||
+          this.phase === 'LIVE' ||
+          this.phase === 'BOMB_PLANTED';
+
+        // Right-click ADS / Sniper Scope — or Ion Shotgun Airburst Alt-Fire!
+        if (e.button === 2) {
+          if (this.cameraMode === 'fps' && inGameplay && !this.hud?.isBuyMenuOpen()) {
+            const w = this.player ? this._getActiveWeapon(this.player) : null;
+            if (w && w.id === 'shotgun') {
+              this.sound?.unlock();
+              this._tryFire(this.player, { altFire: true });
+            } else {
+              this.fps.ads = true;
+            }
+          }
+          return;
+        }
+        if (e.button !== 0) return;
+
         this.sound?.unlock();
         if (!this.pointerLocked) {
           const clamped = clampCursorToCanvas(e.clientX, e.clientY);
@@ -353,10 +396,6 @@ export class StrikeOpsEngine {
         this.mouse.hasMoved = true;
         this.touch.active = false;
 
-        const inGameplay =
-          this.phase === 'BUY_PHASE' ||
-          this.phase === 'LIVE' ||
-          this.phase === 'BOMB_PLANTED';
         if (inGameplay && !this.hud?.isBuyMenuOpen()) {
           this._requestCursorLock();
           this.mouse.down = true;
@@ -371,12 +410,16 @@ export class StrikeOpsEngine {
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) {
         this.mouse.down = false;
+      } else if (e.button === 2) {
+        this.fps.ads = false;
       }
     });
 
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.mouse.down = false;
+      this.fps.ads = false;
+      this.fps.touchFiring = false;
       this.interactHeld = false;
       this.touch.moveX = 0;
       this.touch.moveY = 0;
@@ -435,6 +478,7 @@ export class StrikeOpsEngine {
 
     this.hud?.closeBuyMenu();
     this.hud?.showHUD(true);
+    this.setCameraMode(this.cameraMode);
     this._startNextRound();
     if (!this.touch.active) {
       this._requestCursorLock();
@@ -480,6 +524,7 @@ export class StrikeOpsEngine {
 
     this.hud?.closeBuyMenu();
     this.hud?.showHUD(true);
+    this.setCameraMode(this.cameraMode);
 
     if (this.net.isHost) {
       this.roundNumber = 0;
@@ -512,10 +557,66 @@ export class StrikeOpsEngine {
     this.autoAimEnabled = !this.autoAimEnabled;
     this.hud?.showBanner(
       this.autoAimEnabled ? 'AUTO-AIM ON' : 'AUTO-AIM OFF',
-      this.autoAimEnabled ? 'LOCKS & FIRES ON ENEMIES IN GUN RANGE' : 'MANUAL MOUSE AIM MODE',
+      this.autoAimEnabled ? 'LOCKS & FIRES ON ENEMIES IN GUN RANGE' : 'MANUAL AIM MODE',
       1300
     );
     return this.autoAimEnabled;
+  }
+
+  setCameraMode(mode) {
+    this.cameraMode = mode === 'topdown' ? 'topdown' : 'fps';
+    this.fps.pitch = 0;
+    this.fps.ads = false;
+    this.world?.setCameraMode?.(this.cameraMode);
+    document.body.classList.toggle('fps-mode', this.cameraMode === 'fps');
+    if (this.crosshairEl) {
+      this.crosshairEl.classList.toggle('hidden', !this.pointerLocked || this.cameraMode === 'fps');
+    }
+    return this.cameraMode;
+  }
+
+  toggleCameraMode() {
+    const next = this.cameraMode === 'fps' ? 'topdown' : 'fps';
+    this.setCameraMode(next);
+    this.hud?.showBanner(
+      next === 'fps' ? '3D FIRST-PERSON VIEW' : 'TOP-DOWN TACTICAL VIEW',
+      next === 'fps' ? 'MOUSE LOOK • RIGHT-CLICK ADS • [P] TO SWITCH' : 'CLASSIC TOP-DOWN • [P] TO SWITCH',
+      1500
+    );
+    return next;
+  }
+
+  applyTouchLook(deltaX, deltaY) {
+    if (!this.player || !this.player.alive) return;
+    if (this.cameraMode !== 'fps') return;
+    const adsScale = this.fps.ads ? 0.52 : 1.0;
+    const sens = 0.0052 * adsScale;
+    this.player.angle = normalizeAngle(this.player.angle + deltaX * sens);
+    this.fps.pitch = Math.max(-0.68, Math.min(0.68, this.fps.pitch - deltaY * sens));
+    this._lastTouchTs = performance.now();
+    this.touch.active = true;
+  }
+
+  setTouchFire(held) {
+    this.fps.touchFiring = Boolean(held);
+    if (held) {
+      this._lastTouchTs = performance.now();
+      this.touch.active = true;
+      this.sound?.unlock();
+    }
+  }
+
+  toggleAds() {
+    if (this.cameraMode !== 'fps') return false;
+    const w = this.player ? this._getActiveWeapon(this.player) : null;
+    if (w && w.id === 'shotgun') {
+      this.sound?.unlock();
+      this._tryFire(this.player, { altFire: true });
+      this.fps.ads = false;
+      return false;
+    }
+    this.fps.ads = !this.fps.ads;
+    return this.fps.ads;
   }
 
   triggerPlayerSkill(slot) {
@@ -566,6 +667,11 @@ export class StrikeOpsEngine {
     this.hud?.setTeamSize?.(4);
     this.phase = 'MENU';
     this.mouse.down = false;
+    this.fps.ads = false;
+    this.fps.pitch = 0;
+    this.fps.touchFiring = false;
+    this.fpsCrosshairEl?.classList.add('hidden');
+    this.sniperScopeEl?.classList.add('hidden');
     this.interactHeld = false;
     this.keys.clear();
     this.touch.moveX = 0;
@@ -1569,19 +1675,31 @@ export class StrikeOpsEngine {
     const buyOpen = Boolean(this.hud?.isBuyMenuOpen());
 
     // 1. Movement input
-    let moveX = 0;
-    let moveZ = 0;
+    let rawX = 0;
+    let rawZ = 0;
 
     if (!buyOpen) {
-      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ -= 1;
-      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ += 1;
-      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
-      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) rawZ -= 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) rawZ += 1;
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) rawX -= 1;
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) rawX += 1;
 
       if (Math.abs(this.touch.moveX) > 0.08 || Math.abs(this.touch.moveY) > 0.08) {
-        moveX = this.touch.moveX;
-        moveZ = this.touch.moveY;
+        rawX = this.touch.moveX;
+        rawZ = this.touch.moveY;
       }
+    }
+
+    // In 3D First-Person mode, WASD / left joystick moves relative to camera facing!
+    let moveX = rawX;
+    let moveZ = rawZ;
+    if (this.cameraMode === 'fps' && (Math.abs(rawX) > 0.01 || Math.abs(rawZ) > 0.01)) {
+      const forward = -rawZ;
+      const strafe = rawX;
+      const cosA = Math.cos(p.angle);
+      const sinA = Math.sin(p.angle);
+      moveX = forward * cosA - strafe * sinA;
+      moveZ = forward * sinA + strafe * cosA;
     }
 
     // 2. Plant / Defuse Hold Check
@@ -1620,6 +1738,49 @@ export class StrikeOpsEngine {
 
     // 3. Aiming & Firing
     if (buyOpen) return;
+
+    if (this.cameraMode === 'fps') {
+      // 3D First-Person Shooter Aiming & Firing (PC Mouse-Look + Mobile Touch-Look)
+      const inCombat = this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED';
+      if (this.touch.active) {
+        // Support fallback right-stick yaw/pitch turning if dragged
+        if (this.touch.aiming && (Math.abs(this.touch.aimX) > 0.08 || Math.abs(this.touch.aimY) > 0.08)) {
+          const turnRate = (this.fps.ads ? 1.4 : 2.5) * dt;
+          p.angle = normalizeAngle(p.angle + this.touch.aimX * turnRate);
+          this.fps.pitch = Math.max(-0.68, Math.min(0.68, this.fps.pitch - this.touch.aimY * turnRate * 0.55));
+        }
+
+        if (inCombat) {
+          if (this.fps.touchFiring) {
+            this._tryFire(p);
+          } else if (this.touch.autoFire || this.autoAimEnabled) {
+            const bestTarget = this._findAutoAimTarget(p, 0.24);
+            if (bestTarget) {
+              const targetAng = Math.atan2(bestTarget.z - p.z, bestTarget.x - p.x);
+              p.angle = rotateTowards(p.angle, targetAng, 14.0 * dt);
+              if (Math.abs(normalizeAngle(targetAng - p.angle)) <= 0.14) {
+                this._tryFire(p);
+              }
+            }
+          }
+        }
+      } else if (inCombat) {
+        // PC FPS: smooth gentle magnet-assist ONLY inside tight center cone if AIM:AUTO is enabled
+        if (this.autoAimEnabled && !this.mouse.down) {
+          const lockedTarget = this._findAutoAimTarget(p, 0.16);
+          if (lockedTarget) {
+            const targetAng = Math.atan2(lockedTarget.z - p.z, lockedTarget.x - p.x);
+            p.angle = rotateTowards(p.angle, targetAng, 14.0 * dt);
+            if (Math.abs(normalizeAngle(targetAng - p.angle)) <= 0.1) {
+              this._tryFire(p);
+            }
+          }
+        } else if (this.mouse.down) {
+          this._tryFire(p);
+        }
+      }
+      return;
+    }
 
     if (this.touch.active) {
       this._updateMobileAimAndFire(p, moveX, moveZ, dt);
@@ -1660,7 +1821,7 @@ export class StrikeOpsEngine {
     }
   }
 
-  _findAutoAimTarget(p) {
+  _findAutoAimTarget(p, maxConeRad = null) {
     const def = this._getActiveWeaponDef(p);
     const maxRange = def?.range || 16.5;
     let bestTarget = null;
@@ -1671,6 +1832,10 @@ export class StrikeOpsEngine {
       if (!other.alive || other.team === p.team) continue;
       const dist = Math.hypot(other.x - p.x, other.z - p.z);
       if (dist > maxRange) continue;
+      if (maxConeRad !== null) {
+        const ang = Math.atan2(other.z - p.z, other.x - p.x);
+        if (Math.abs(normalizeAngle(ang - p.angle)) > maxConeRad) continue;
+      }
       const reconRevealed = (other.revealedTimer || 0) > 0;
       if (!reconRevealed && !this._isPointInViewerPOV(p, other.x, other.z)) continue;
       if (!hasLineOfSight(p.x, p.z, other.x, other.z, reconRevealed ? null : this.tacticalZones)) {
@@ -1689,6 +1854,10 @@ export class StrikeOpsEngine {
         if (tur.hp <= 0 || tur.team === p.team) continue;
         const dist = Math.hypot(tur.x - p.x, tur.z - p.z);
         if (dist > maxRange) continue;
+        if (maxConeRad !== null) {
+          const ang = Math.atan2(tur.z - p.z, tur.x - p.x);
+          if (Math.abs(normalizeAngle(ang - p.angle)) > maxConeRad) continue;
+        }
         if (!this._isPointInViewerPOV(p, tur.x, tur.z)) continue;
         if (dist < bestDist) {
           bestDist = dist;
@@ -1812,18 +1981,19 @@ export class StrikeOpsEngine {
     actor.reloading = true;
     actor.reloadTimer = def.reloadTime;
     if (actor.isPlayer) {
-      this.sound?.playReload();
+      this.sound?.playReload(0.75, w.id);
     }
     return true;
   }
 
-  _tryFire(actor) {
+  _tryFire(actor, opts = {}) {
     if (!actor.alive) return false;
     if (this.phase !== 'LIVE' && this.phase !== 'BOMB_PLANTED') return false;
     if (actor.reloading || actor.fireCooldown > 0) return false;
 
     const w = this._getActiveWeapon(actor);
     const def = WEAPONS[w.id] || WEAPONS.pistol;
+    const isAirburst = Boolean(opts.altFire && def.id === 'shotgun');
 
     if (w.mag <= 0) {
       this._tryReload(actor);
@@ -1838,15 +2008,29 @@ export class StrikeOpsEngine {
     // Movement & blind accuracy penalty (Counter-Strike + Valorant tactical feel)
     const moveSpeed = Math.hypot(actor.vx, actor.vz);
     const moveFactor = Math.min(1, moveSpeed / BASE_MOVE_SPEED);
-    const movePenalty = moveFactor * (def.id === 'sniper' ? 0.14 : 0.05);
+    const movePenalty =
+      moveFactor * (def.id === 'sniper' ? 0.14 : def.id === 'shotgun' ? 0.025 : 0.05);
     const blindPenalty = actor.blindTimer > 0 ? 0.35 : 0;
-    const totalSpread = def.spread + movePenalty + blindPenalty;
+    const adsScale =
+      actor.isPlayer && this.cameraMode === 'fps' && this.fps.ads && def.id !== 'shotgun'
+        ? 0.45
+        : 1.0;
+    const totalSpread = (def.spread + movePenalty + blindPenalty) * adsScale;
 
     const cosA = Math.cos(actor.angle);
     const sinA = Math.sin(actor.angle);
     const barrel = def.barrelLength || 0.65;
     const muzzleX = actor.x + cosA * barrel;
     const muzzleZ = actor.z + sinA * barrel;
+
+    // Exact 3D gun barrel muzzle world position so every bullet/laser exits DIRECTLY from the 3D gun barrel!
+    const isPlayerFPS = Boolean(actor.isPlayer && this.cameraMode === 'fps');
+    const visMuzzle = isPlayerFPS
+      ? this.world?.getFPSMuzzleWorldPos?.()
+      : this.world?.getActorMuzzleWorldPos?.(actor);
+    const visMuzzleX = visMuzzle ? visMuzzle.x : muzzleX;
+    const visMuzzleY = visMuzzle ? visMuzzle.y : 1.22;
+    const visMuzzleZ = visMuzzle ? visMuzzle.z : muzzleZ;
 
     // Audio attenuated by distance to viewer
     const viewer = this._getCameraViewer();
@@ -1858,25 +2042,57 @@ export class StrikeOpsEngine {
       : Math.max(0.05, 0.36 * (1 - distToViewer / 46));
     this.sound?.playShot(def.soundType, vol);
 
-    // Muzzle flash ONLY if shooter is on player team OR strictly inside viewer POV
+    // Schedule mechanical pump-rack / bolt-pull audio cues when cycling next round
+    if (actor.isPlayer && w.mag > 0) {
+      if (def.id === 'shotgun') {
+        setTimeout(() => {
+          if (actor.alive && !actor.reloading) this.sound?.playShotgunPump(0.28);
+        }, 250);
+      } else if (def.id === 'sniper') {
+        setTimeout(() => {
+          if (actor.alive && !actor.reloading) this.sound?.playSniperBolt(0.26);
+        }, 360);
+      }
+    }
+
+    // 3rd-person world muzzle flash right at the character's 3D gun barrel (FPS player uses dedicated 3D FPS flash!)
     const shooterInPOV =
       actor.team === this.playerTeam ||
       this._isPointInViewerPOV(viewer, actor.x, actor.z);
-    if (shooterInPOV) {
-      this.world?.spawnMuzzleFlash(muzzleX, muzzleZ, actor.angle);
+    if (!isPlayerFPS && (shooterInPOV || this.cameraMode === 'fps')) {
+      this.world?.spawnMuzzleFlash(visMuzzleX, visMuzzleZ, actor.angle, def.id, visMuzzleY);
     }
 
-    // Subtle recoil screen shake for player
+    // Subtle recoil screen shake + 3D FPS weapon viewmodel kick/pump/bolt animation for player
     if (actor.isPlayer) {
       const shake =
         def.id === 'sniper'
-          ? 0.28
+          ? 0.34
           : def.id === 'shotgun'
-            ? 0.22
+            ? 0.26
             : def.id === 'rifle'
-              ? 0.085
+              ? 0.08
               : 0.045;
       this.world?.addScreenShake(shake);
+      if (this.cameraMode === 'fps') {
+        const kickZ =
+          def.id === 'sniper'
+            ? 0.135
+            : def.id === 'shotgun'
+              ? 0.115
+              : def.id === 'rifle'
+                ? 0.048
+                : 0.038;
+        const kickP =
+          def.id === 'sniper'
+            ? 0.075
+            : def.id === 'shotgun'
+              ? 0.064
+              : def.id === 'rifle'
+                ? 0.02
+                : 0.016;
+        this.world?.triggerFPSMuzzleFlash?.(kickZ, kickP, def.id, isAirburst);
+      }
     }
 
     // Loud gunshot sound ring (visible through fog of war!)
@@ -1884,25 +2100,34 @@ export class StrikeOpsEngine {
 
     let hitAnyEnemy = false;
 
-    // Hitscan pellets
-    for (let p = 0; p < def.pellets; p++) {
-      const jitter = (Math.random() - 0.5) * 2 * totalSpread;
-      const shotAngle = actor.angle + jitter;
+    const castRay = (
+      origX,
+      origZ,
+      shotAngle,
+      maxRange,
+      baseDmg,
+      tracerColor,
+      isCenterPellet,
+      distOffset = 0,
+      forceWeaponTag = def.id,
+      tStartX = visMuzzleX,
+      tStartY = visMuzzleY,
+      tStartZ = visMuzzleZ
+    ) => {
       const dirX = Math.cos(shotAngle);
       const dirZ = Math.sin(shotAngle);
 
-      const wallHit = raycastMap(actor.x, actor.z, dirX, dirZ, def.range);
+      const wallHit = raycastMap(origX, origZ, dirX, dirZ, maxRange);
       let bestDist = wallHit.dist;
       let hitEnemy = null;
-
-      // Analytic ray-circle intersection against enemy actors & enemy turrets
       let hitTurret = null;
+
       for (let i = 0; i < this.actors.length; i++) {
         const enemy = this.actors[i];
         if (!enemy.alive || enemy.team === actor.team) continue;
 
-        const ox = enemy.x - actor.x;
-        const oz = enemy.z - actor.z;
+        const ox = enemy.x - origX;
+        const oz = enemy.z - origZ;
         const proj = ox * dirX + oz * dirZ;
         if (proj <= 0 || proj >= bestDist) continue;
 
@@ -1921,8 +2146,8 @@ export class StrikeOpsEngine {
       for (let i = 0; i < this.turrets.length; i++) {
         const tur = this.turrets[i];
         if (tur.hp <= 0 || tur.team === actor.team) continue;
-        const ox = tur.x - actor.x;
-        const oz = tur.z - actor.z;
+        const ox = tur.x - origX;
+        const oz = tur.z - origZ;
         const proj = ox * dirX + oz * dirZ;
         if (proj <= 0 || proj >= bestDist) continue;
         const perpSq = ox * ox + oz * oz - proj * proj;
@@ -1937,36 +2162,79 @@ export class StrikeOpsEngine {
         }
       }
 
-      const endX = actor.x + dirX * bestDist;
-      const endZ = actor.z + dirZ * bestDist;
+      const endX = origX + dirX * bestDist;
+      const endZ = origZ + dirZ * bestDist;
+
+      // Compute true 3D impact height (follows FPS aim pitch for walls, chest/head height for enemies!)
+      let isHeadshot = false;
+      if (hitEnemy) {
+        const oxH = hitEnemy.x - origX;
+        const ozH = hitEnemy.z - origZ;
+        const projH = oxH * dirX + ozH * dirZ;
+        const perpH = Math.sqrt(Math.max(0, oxH * oxH + ozH * ozH - projH * projH));
+        const totalDistPreview = bestDist + distOffset;
+        isHeadshot =
+          actor.isPlayer &&
+          this.cameraMode === 'fps' &&
+          (def.pellets === 1 || (isCenterPellet && totalDistPreview <= 10.5)) &&
+          Math.abs(this.fps.pitch) < 0.16 &&
+          perpH <= ACTOR_RADIUS * 0.48;
+      }
+      const endY = hitEnemy
+        ? isHeadshot
+          ? 1.56
+          : 1.22
+        : hitTurret
+          ? 0.88
+          : isPlayerFPS
+            ? Math.max(0.18, Math.min(4.6, 1.66 + Math.tan(this.fps.pitch || 0) * bestDist))
+            : 1.18;
 
       const impactInPOV =
-        shooterInPOV || this._isPointInViewerPOV(viewer, endX, endZ);
+        this.cameraMode === 'fps' ||
+        shooterInPOV ||
+        this._isPointInViewerPOV(viewer, endX, endZ);
       if (impactInPOV) {
-        this.world?.spawnTracer(muzzleX, muzzleZ, endX, endZ, def.tracerColor);
+        this.world?.spawnTracer(tStartX, tStartZ, endX, endZ, tracerColor, forceWeaponTag, tStartY, endY);
       }
 
+      const totalDist = bestDist + distOffset;
       if (hitEnemy) {
         hitAnyEnemy = true;
+        // Authentic Shotgun distance damage falloff (devastating 0-7m, moderate 7-12m, weak >12m)
+        let dmg = baseDmg;
+        if (def.id === 'shotgun' && !isAirburst) {
+          if (totalDist > 7.0) {
+            const t = Math.min(1, (totalDist - 7.0) / 5.0);
+            dmg = totalDist > 12.0 ? Math.max(5, Math.round(baseDmg * 0.3)) : Math.round(baseDmg * (1.0 - t * 0.45));
+          }
+        } else if (isAirburst) {
+          if (bestDist > 5.0) {
+            dmg = Math.round(baseDmg * 0.55);
+          }
+        }
+
+        const hsMult = def.id === 'shotgun' ? 1.45 : 1.75;
+        const finalDmg = isHeadshot ? Math.round(dmg * hsMult) : dmg;
         this._applyDamage(
           hitEnemy,
-          def.damage,
+          finalDmg,
           actor,
-          def.name,
+          isHeadshot ? `${def.name} ★HS` : isAirburst ? `${def.name} BURST` : def.name,
           def.killReward,
           true
         );
         if (impactInPOV) {
-          this.world?.spawnHitSparks(endX, endZ, 0xff4d4f);
+          this.world?.spawnHitSparks(endX, endZ, isHeadshot ? 0xfbbf24 : 0x4ef4ff, endY);
         }
       } else if (hitTurret) {
         hitAnyEnemy = true;
-        hitTurret.hp -= def.damage;
+        hitTurret.hp -= baseDmg;
         if (impactInPOV) {
-          this.world?.spawnHitSparks(endX, endZ, 0x34d399);
+          this.world?.spawnHitSparks(endX, endZ, 0x34d399, endY);
         }
       } else if (wallHit.hit && impactInPOV) {
-        this.world?.spawnHitSparks(endX, endZ, 0xffd166);
+        this.world?.spawnHitSparks(endX, endZ, 0x6ef7ff, endY);
       }
 
       if (this.net.enabled && this.net.isHost) {
@@ -1976,6 +2244,94 @@ export class StrikeOpsEngine {
           Number(endZ.toFixed(2)),
           hitEnemy ? 1 : hitTurret ? 2 : wallHit.hit ? 3 : 0
         ]);
+      }
+
+      return { hitEnemy, hitTurret, wallHit, endX, endY, endZ, dist: bestDist };
+    };
+
+    if (isAirburst) {
+      // Valorant Ion Bucky Right-Click Airburst: launches a cyan energy slug ~7.5m from gun barrel,
+      // then detonates mid-air into a crisp 6-shard cyan cone!
+      const burstRange = def.airburstDist || 7.5;
+      const slugRes = castRay(
+        muzzleX,
+        muzzleZ,
+        actor.angle,
+        burstRange,
+        34,
+        0x74f2ff,
+        true,
+        0,
+        'sniper'
+      );
+      // Only detonate mid-air burst if slug traveled cleanly without direct point-blank collision
+      if (!slugRes.hitEnemy && !slugRes.hitTurret && !slugRes.wallHit.hit) {
+        const bx = slugRes.endX;
+        const by = slugRes.endY;
+        const bz = slugRes.endZ;
+        if (this.cameraMode === 'fps' || shooterInPOV || this._isPointInViewerPOV(viewer, bx, bz)) {
+          this.world?.spawnIonAirburst?.(bx, bz, by);
+        }
+        const burstCount = def.airburstPellets || 6;
+        const bSpread = def.airburstSpread || 0.165;
+        const bDmg = def.airburstDamage || 18;
+        for (let p = 0; p < burstCount; p++) {
+          const frac = burstCount > 1 ? (p / (burstCount - 1)) * 2 - 1 : 0;
+          const jitter = frac * bSpread + (Math.random() - 0.5) * bSpread * 0.25;
+          castRay(
+            bx,
+            bz,
+            actor.angle + jitter,
+            10.5,
+            bDmg,
+            0x4ef4ff,
+            Math.abs(frac) < 0.25,
+            burstRange,
+            'shotgun',
+            bx,
+            by,
+            bz
+          );
+        }
+      }
+    } else if (def.id === 'shotgun') {
+      // Structured 8-pellet Buckshot Pattern: 1 tight core pellet + 7 evenly fanned pellets with subtle organic variance
+      const count = def.pellets || 8;
+      for (let p = 0; p < count; p++) {
+        let jitter = 0;
+        if (p === 0) {
+          jitter = (Math.random() - 0.5) * totalSpread * 0.18;
+        } else {
+          const frac = ((p - 1) / Math.max(1, count - 2)) * 2 - 1; // -1 .. +1
+          jitter = frac * totalSpread + (Math.random() - 0.5) * totalSpread * 0.22;
+        }
+        castRay(
+          muzzleX,
+          muzzleZ,
+          actor.angle + jitter,
+          def.range,
+          def.damage,
+          def.tracerColor,
+          p === 0 || Math.abs(jitter) < totalSpread * 0.28,
+          0,
+          'shotgun'
+        );
+      }
+    } else {
+      // Standard single-ray / multi-pellet hitscan for Pistol, SMG, Rifle, Sniper
+      for (let p = 0; p < def.pellets; p++) {
+        const jitter = (Math.random() - 0.5) * 2 * totalSpread;
+        castRay(
+          muzzleX,
+          muzzleZ,
+          actor.angle + jitter,
+          def.range,
+          def.damage,
+          def.tracerColor,
+          true,
+          0,
+          def.id
+        );
       }
     }
 
@@ -2221,28 +2577,102 @@ export class StrikeOpsEngine {
   // Valorant-Style Role Abilities (Duelist, Controller, Initiator, Sentinel)
   // =========================================================================
 
+  /**
+   * Exact 3D aim point resolver for skills:
+   * - In 3D FPS mode, raycasts straight from camera eye along exact (yaw, pitch) against BOTH
+   *   the floor (y = 0) AND solid walls/crates/buildings — landing on whichever object your crosshair
+   *   is pointing at first!
+   * - In Top-Down / AI mode, uses explicit target or cursor ground world coords clamped to maxRange.
+   */
   _getSkillAimPoint(actor, maxRange, targetX = null, targetZ = null) {
     if (typeof targetX === 'number' && typeof targetZ === 'number') {
       const dx = targetX - actor.x;
       const dz = targetZ - actor.z;
       const d = Math.hypot(dx, dz);
       const clamped = Math.min(maxRange, d);
-      if (d < 0.1) return { x: actor.x, z: actor.z };
-      return { x: actor.x + (dx / d) * clamped, z: actor.z + (dz / d) * clamped };
+      if (d < 0.1) return { x: actor.x, y: 0.2, z: actor.z, hitType: 'floor' };
+      return { x: actor.x + (dx / d) * clamped, y: 0.2, z: actor.z + (dz / d) * clamped, hitType: 'floor' };
     }
+
+    // 3D First-Person View: raycast exact crosshair 3D ray against floor (y=0) AND walls/crates!
+    if (actor.isPlayer && this.cameraMode === 'fps') {
+      const pitch = this.fps.pitch || 0;
+      const eyeY = 1.66;
+      const dirX = Math.cos(actor.angle);
+      const dirZ = Math.sin(actor.angle);
+      const tanP = Math.tan(pitch);
+
+      // 1. Check solid wall / crate / house hit along horizontal look direction
+      const wallHit = raycastMap(actor.x, actor.z, dirX, dirZ, maxRange);
+      const wallDist = wallHit.dist;
+
+      // 2. Check floor (y = 0) intersection when aiming below horizon
+      let floorDist = Infinity;
+      if (tanP < -0.015) {
+        floorDist = Math.min(maxRange, eyeY / -tanP);
+      }
+
+      if (floorDist < wallDist && floorDist <= maxRange) {
+        // Crosshair is pointed directly at the FLOOR!
+        const dist = Math.max(1.2, floorDist);
+        return {
+          x: actor.x + dirX * dist,
+          y: 0.12,
+          z: actor.z + dirZ * dist,
+          hitType: 'floor'
+        };
+      }
+
+      if (wallHit.hit && wallDist <= maxRange) {
+        // Crosshair is pointed directly at a WALL / CRATE / HOUSE!
+        const hitDist = Math.max(0.9, wallDist - 0.35);
+        const hitY = Math.max(0.2, Math.min(3.8, eyeY + tanP * hitDist));
+        return {
+          x: actor.x + dirX * hitDist,
+          y: hitY,
+          z: actor.z + dirZ * hitDist,
+          hitType: 'wall'
+        };
+      }
+
+      // Open corridor / horizon beyond maxRange
+      const endY = Math.max(0.15, Math.min(3.4, eyeY + tanP * maxRange));
+      return {
+        x: actor.x + dirX * maxRange,
+        y: endY,
+        z: actor.z + dirZ * maxRange,
+        hitType: 'air'
+      };
+    }
+
+    // Top-Down mode mouse cursor world aim
     if (actor.isPlayer && !this.touch.active && this.mouse.hasMoved) {
       const dx = this.mouse.worldX - actor.x;
       const dz = this.mouse.worldZ - actor.z;
       const d = Math.hypot(dx, dz);
       const clamped = Math.min(maxRange, Math.max(2.0, d));
       if (d > 0.1) {
-        return { x: actor.x + (dx / d) * clamped, z: actor.z + (dz / d) * clamped };
+        const hit = raycastMap(actor.x, actor.z, dx / d, dz / d, clamped);
+        const dist = hit.hit ? Math.max(0.9, hit.dist - 0.35) : clamped;
+        return {
+          x: actor.x + (dx / d) * dist,
+          y: hit.hit ? 1.2 : 0.15,
+          z: actor.z + (dz / d) * dist,
+          hitType: hit.hit ? 'wall' : 'floor'
+        };
       }
     }
-    const dist = Math.min(maxRange, 10.5);
+
+    const dirX = Math.cos(actor.angle);
+    const dirZ = Math.sin(actor.angle);
+    const fallbackDist = Math.min(maxRange, 12.0);
+    const hit = raycastMap(actor.x, actor.z, dirX, dirZ, fallbackDist);
+    const dist = hit.hit ? Math.max(0.9, hit.dist - 0.35) : fallbackDist;
     return {
-      x: actor.x + Math.cos(actor.angle) * dist,
-      z: actor.z + Math.sin(actor.angle) * dist
+      x: actor.x + dirX * dist,
+      y: hit.hit ? 1.2 : 0.15,
+      z: actor.z + dirZ * dist,
+      hitType: hit.hit ? 'wall' : 'floor'
     };
   }
 
@@ -2301,15 +2731,24 @@ export class StrikeOpsEngine {
     }
 
     if (skillId === 'smoke') {
-      // CONTROLLER Q: Dark Smoke Dome (blocks LOS & vision cone!)
-      const pt = this._getSkillAimPoint(actor, 18.0, targetX, targetZ);
-      const safe = resolveWorldCollision(pt.x, pt.z, 0.6);
+      // CONTROLLER Q: Dark Smoke Dome — deploys right at the exact WALL or FLOOR object your crosshair aims at!
+      const pt = this._getSkillAimPoint(actor, 48.0, targetX, targetZ);
+      const safe = resolveWorldCollision(pt.x, pt.z, 0.55);
+      const isPlayerFPS = Boolean(actor.isPlayer && this.cameraMode === 'fps');
+      const visMuzzle = isPlayerFPS
+        ? this.world?.getFPSMuzzleWorldPos?.()
+        : this.world?.getActorMuzzleWorldPos?.(actor);
+      const sx = visMuzzle ? visMuzzle.x : actor.x;
+      const sy = visMuzzle ? visMuzzle.y : 1.22;
+      const sz = visMuzzle ? visMuzzle.z : actor.z;
+
       const zone = {
         id: `zone_${this.zoneSeq++}`,
         type: 'smoke',
         owner: actor,
         team: actor.team,
         x: safe.x,
+        y: pt.y || 0,
         z: safe.z,
         radius: 4.5,
         duration: 11.5,
@@ -2319,7 +2758,10 @@ export class StrikeOpsEngine {
       };
       this.world?.createZoneMesh(zone);
       this.tacticalZones.push(zone);
-      this.sound?.playReload();
+      // Visible violet smoke orb trail from gun/hand right to the aimed wall/floor object!
+      this.world?.spawnTracer(sx, sz, safe.x, safe.z, 0xa78bfa, 'shotgun', sy, pt.hitType === 'wall' ? pt.y : 0.35);
+      this.world?.spawnHitSparks(safe.x, safe.z, 0xa78bfa, pt.hitType === 'wall' ? pt.y : 0.35);
+      this.sound?.playReload(0.55);
       this.world?.spawnSoundRing(safe.x, safe.z, 0x8b5cf6, 4.8);
       return true;
     }
@@ -2349,14 +2791,21 @@ export class StrikeOpsEngine {
     }
 
     if (skillId === 'recon') {
-      // INITIATOR Q: Recon Sonar Dart (reveals enemies through walls & smoke!)
-      const aim = this._getSkillAimPoint(actor, 20.0, targetX, targetZ);
-      const dx = aim.x - actor.x;
-      const dz = aim.z - actor.z;
-      const d = Math.hypot(dx, dz) || 1;
-      const hit = raycastMap(actor.x, actor.z, dx / d, dz / d, d);
-      const rx = actor.x + (dx / d) * Math.max(0.8, hit.dist - 0.35);
-      const rz = actor.z + (dz / d) * Math.max(0.8, hit.dist - 0.35);
+      // INITIATOR Q (PULSE): Shoots a Recon Sonar Dart straight from the 3D gun barrel like firing a weapon!
+      // Sticks onto the exact wall, crate, or floor point your crosshair is aimed at and pulses to detect enemies!
+      const aim = this._getSkillAimPoint(actor, 65.0, targetX, targetZ);
+      const safe = resolveWorldCollision(aim.x, aim.z, 0.25);
+      const rx = safe.x;
+      const ry = aim.hitType === 'wall' ? aim.y : 0.15;
+      const rz = safe.z;
+
+      const isPlayerFPS = Boolean(actor.isPlayer && this.cameraMode === 'fps');
+      const visMuzzle = isPlayerFPS
+        ? this.world?.getFPSMuzzleWorldPos?.()
+        : this.world?.getActorMuzzleWorldPos?.(actor);
+      const sx = visMuzzle ? visMuzzle.x : actor.x;
+      const sy = visMuzzle ? visMuzzle.y : 1.22;
+      const sz = visMuzzle ? visMuzzle.z : actor.z;
 
       const zone = {
         id: `zone_${this.zoneSeq++}`,
@@ -2364,16 +2813,27 @@ export class StrikeOpsEngine {
         owner: actor,
         team: actor.team,
         x: rx,
+        y: ry,
         z: rz,
-        radius: 15.5,
+        radius: 16.5,
         duration: 5.5,
         ttl: 5.5,
-        tickAccum: 1.5, // Pulse immediately on landing!
+        tickAccum: 1.5, // Pulse immediately on impact!
         mesh: null
       };
       this.world?.createZoneMesh(zone);
       this.tacticalZones.push(zone);
-      this.world?.spawnTracer(actor.x, actor.z, rx, rz, 0x22d3ee);
+
+      // Shoot dart out of the gun barrel with recoil kick, muzzle flash, 3D cyan beam & impact sparks!
+      if (isPlayerFPS) {
+        this.world?.triggerFPSMuzzleFlash?.(0.055, 0.026, 'rifle');
+        this.world?.addScreenShake(0.09);
+      } else {
+        this.world?.spawnMuzzleFlash(sx, sz, actor.angle, 'rifle', sy);
+      }
+      this.world?.spawnTracer(sx, sz, rx, rz, 0x22f5ff, 'sniper', sy, ry);
+      this.world?.spawnHitSparks(rx, rz, 0x22f5ff, ry);
+      this.sound?.playShot('rifle', actor.isPlayer ? 0.34 : 0.2);
       this.sound?.playBombBeep(true);
       return true;
     }
@@ -2741,7 +3201,51 @@ export class StrikeOpsEngine {
 
   _updatePlayerActionPrompt() {
     const p = this.player;
-    if (!p || !p.alive || this.hud?.isBuyMenuOpen()) {
+    const hideMenus = Boolean(this.hud?.isBuyMenuOpen());
+
+    // Always show top-center Ally Detonate / Disarm Indicator whenever an ally is actively arming or disarming!
+    let allyActive = false;
+    if (!hideMenus && (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')) {
+      const planter = this.bomb.planter;
+      const defuser = this.bomb.defuser;
+      if (
+        planter &&
+        planter.alive &&
+        planter.team === this.playerTeam &&
+        (!p || planter.id !== p.id) &&
+        this.bomb.plantProgress > 0.02
+      ) {
+        const site = this._getSiteAt(planter.x, planter.z);
+        this.hud?.setAllyCoreAction({
+          visible: true,
+          mode: 'plant',
+          actorName: planter.name || 'ALLY',
+          siteId: site?.id || '',
+          progress01: Math.min(1, this.bomb.plantProgress / PLANT_DURATION)
+        });
+        allyActive = true;
+      } else if (
+        defuser &&
+        defuser.alive &&
+        defuser.team === this.playerTeam &&
+        (!p || defuser.id !== p.id) &&
+        this.bomb.defuseProgress > 0.02
+      ) {
+        this.hud?.setAllyCoreAction({
+          visible: true,
+          mode: 'defuse',
+          actorName: defuser.name || 'ALLY',
+          siteId: this.bomb.siteId || '',
+          progress01: Math.min(1, this.bomb.defuseProgress / DEFUSE_DURATION)
+        });
+        allyActive = true;
+      }
+    }
+    if (!allyActive) {
+      this.hud?.setAllyCoreAction({ visible: false });
+    }
+
+    if (!p || !p.alive || hideMenus) {
       this.hud?.setActionPrompt(false, '', 0);
       return;
     }
@@ -2962,10 +3466,13 @@ export class StrikeOpsEngine {
   }
 
   /**
-   * Strict forward POV check: target MUST be within range, inside the viewer's
-   * forward FOV cone (no 360-degree behind-the-back vision), and unblocked by walls/smokes.
+   * Strict forward POV check: target MUST be inside the viewer's forward FOV cone
+   * (no 360-degree behind-the-back vision) and unblocked by walls/smokes — at ANY distance
+   * across the map, completely independent of the active weapon's fire range!
+   * When `checkShoulders` is true, also checks left/right shoulder edges so enemies peeking
+   * around corners appear smoothly instead of popping in late.
    */
-  _isPointInViewerPOV(viewer, x, z) {
+  _isPointInViewerPOV(viewer, x, z, checkShoulders = false) {
     if (!viewer || !viewer.alive) return false;
     const dx = x - viewer.x;
     const dz = z - viewer.z;
@@ -2974,9 +3481,24 @@ export class StrikeOpsEngine {
     if (dist > 0.45) {
       const ang = Math.atan2(dz, dx);
       const diff = Math.abs(normalizeAngle(ang - viewer.angle));
-      if (diff > VISION_FOV * 0.5) return false;
+      // Allow slight angular grace for body width when enemy stands near left/right edge of screen
+      const pad = checkShoulders ? Math.min(0.18, ACTOR_RADIUS / Math.max(0.8, dist)) : 0;
+      if (diff > VISION_FOV * 0.5 + pad) return false;
     }
-    return hasLineOfSight(viewer.x, viewer.z, x, z, this.tacticalZones);
+    if (hasLineOfSight(viewer.x, viewer.z, x, z, this.tacticalZones)) {
+      return true;
+    }
+    if (checkShoulders && dist > 0.6) {
+      const perpX = (-dz / dist) * (ACTOR_RADIUS * 0.85);
+      const perpZ = (dx / dist) * (ACTOR_RADIUS * 0.85);
+      if (
+        hasLineOfSight(viewer.x, viewer.z, x + perpX, z + perpZ, this.tacticalZones) ||
+        hasLineOfSight(viewer.x, viewer.z, x - perpX, z - perpZ, this.tacticalZones)
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   _canObserverSeeTarget(observer, target) {
@@ -3015,45 +3537,48 @@ export class StrikeOpsEngine {
   _syncWorldVisuals(dt) {
     const viewer = this._getCameraViewer();
 
-    // Update actor visibility & meshes
-    // STRICT POV: Enemies (alive or dead) are ONLY visible in 3D when inside the active viewer's POV cone + LOS!
-    // Teammates still call out spotted hostiles on the minimap radar without revealing 3D models through fog.
+    // Update actor visibility & meshes:
+    // Enemies are rendered identically to teammates (always visible in 3D space, naturally occluded
+    // by real 3D walls, buildings, crates, and smoke domes — never artificially turning invisible!).
     for (let i = 0; i < this.actors.length; i++) {
       const actor = this.actors[i];
-      let visible = false;
+      let visible = true;
+      let showHpBar = true;
 
-      if (actor.team === this.playerTeam) {
-        visible = true;
-      } else if (this.phase === 'ROUND_END' || this.phase === 'MATCH_END') {
-        visible = true;
-      } else {
+      if (actor.team !== this.playerTeam && this.phase !== 'ROUND_END' && this.phase !== 'MATCH_END') {
         const reconRevealed = actor.alive && (actor.revealedTimer || 0) > 0;
-        const inViewerPOV = this._isPointInViewerPOV(viewer, actor.x, actor.z);
+        const inViewerPOV = this._isPointInViewerPOV(viewer, actor.x, actor.z, true);
         if (inViewerPOV || reconRevealed) {
-          visible = true;
           if (actor.alive) {
             this.spottedEnemies.set(actor.id, 0.35);
           }
         } else if (actor.alive && this._isActorSpottedByAnyAlly(actor)) {
-          // Radar-only teammate callout (3D model stays hidden outside your POV!)
           this.spottedEnemies.set(actor.id, 0.35);
+        }
+        // In FPS mode, keep enemy HP bar hidden behind solid walls so it only appears when in direct sight/recon
+        if (this.cameraMode === 'fps') {
+          showHpBar = Boolean(inViewerPOV || reconRevealed);
         }
       }
 
-      this.world?.syncActor(actor, visible, dt);
+      // In 3D First-Person mode, hide the active viewer's own 3D mesh so camera never clips inside helmet
+      if (this.cameraMode === 'fps' && viewer && actor.id === viewer.id) {
+        visible = false;
+      }
+
+      // Tag active core arming/disarming state so 3D overhead nameplate displays it cleanly!
+      actor._coreAction =
+        this.bomb.planter && this.bomb.planter.id === actor.id
+          ? 'ARMING'
+          : this.bomb.defuser && this.bomb.defuser.id === actor.id
+            ? 'DISARM'
+            : '';
+
+      this.world?.syncActor(actor, visible, dt, showHpBar);
     }
 
-    // Vision cone & Weapon Range Indicator for active viewer (player or spectated teammate)
+    // Vision cone, Range Indicator & Camera for active viewer (player or spectated teammate)
     if (viewer && viewer.alive) {
-      this.world?.updateVisionCone(
-        viewer.x,
-        viewer.z,
-        viewer.angle,
-        VISION_FOV,
-        VISION_RANGE,
-        this.tacticalZones
-      );
-
       // Compute active weapon effective range + check if an enemy is directly on the aim sightline
       const wDef = this._getActiveWeaponDef(viewer);
       const wRange = wDef?.range || 30;
@@ -3079,38 +3604,83 @@ export class StrikeOpsEngine {
         }
       }
 
-      this.world?.updateRangeIndicator(
-        viewer.x,
-        viewer.z,
-        viewer.angle,
-        wRange,
-        VISION_FOV,
-        aimDist,
-        targetLocked,
-        wDef?.tracerColor || 0xfbbf24
-      );
-      if (this.crosshairEl) {
-        this.crosshairEl.classList.toggle('locked', targetLocked);
-      }
-
-      // Camera with tactical look-ahead offset
-      let lookX = Math.cos(viewer.angle) * 2.4;
-      let lookZ = Math.sin(viewer.angle) * 2.4;
-
-      if (viewer.isPlayer && !this.touch.active && this.mouse.hasMoved) {
-        const dx = this.mouse.worldX - viewer.x;
-        const dz = this.mouse.worldZ - viewer.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.1) {
-          const clamped = Math.min(3.4, dist * 0.28);
-          lookX = (dx / dist) * clamped;
-          lookZ = (dz / dist) * clamped;
+      if (this.cameraMode === 'fps') {
+        const wid = this._getActiveWeaponId(viewer);
+        const isScoped = Boolean(this.fps.ads && wid === 'sniper' && !this.hud?.isBuyMenuOpen());
+        this.world?.updateFPSCamera(
+          viewer,
+          {
+            pitch: viewer.isPlayer ? this.fps.pitch : 0,
+            ads: viewer.isPlayer ? this.fps.ads : false,
+            weaponId: wid,
+            skinColor: viewer.skinColor,
+            reloading: viewer.reloading
+          },
+          dt
+        );
+        if (this.fpsCrosshairEl) {
+          const showFpsCh =
+            !isScoped &&
+            !this.hud?.isBuyMenuOpen() &&
+            this.phase !== 'MENU' &&
+            this.phase !== 'MATCH_END';
+          this.fpsCrosshairEl.classList.toggle('hidden', !showFpsCh);
+          this.fpsCrosshairEl.classList.toggle('locked', targetLocked);
+          this.fpsCrosshairEl.classList.toggle('ads', Boolean(this.fps.ads));
         }
-      }
+        if (this.sniperScopeEl) {
+          this.sniperScopeEl.classList.toggle('hidden', !isScoped);
+        }
+      } else {
+        this.fpsCrosshairEl?.classList.add('hidden');
+        this.sniperScopeEl?.classList.add('hidden');
 
-      this.world?.updateCamera(viewer.x, viewer.z, lookX, lookZ, dt);
-    } else if (this.world?.visionConeGroup) {
-      this.world.visionConeGroup.visible = false;
+        this.world?.updateVisionCone(
+          viewer.x,
+          viewer.z,
+          viewer.angle,
+          VISION_FOV,
+          VISION_RANGE,
+          this.tacticalZones
+        );
+
+        this.world?.updateRangeIndicator(
+          viewer.x,
+          viewer.z,
+          viewer.angle,
+          wRange,
+          VISION_FOV,
+          aimDist,
+          targetLocked,
+          wDef?.tracerColor || 0xfbbf24
+        );
+        if (this.crosshairEl) {
+          this.crosshairEl.classList.toggle('locked', targetLocked);
+        }
+
+        // Camera with tactical look-ahead offset
+        let lookX = Math.cos(viewer.angle) * 2.4;
+        let lookZ = Math.sin(viewer.angle) * 2.4;
+
+        if (viewer.isPlayer && !this.touch.active && this.mouse.hasMoved) {
+          const dx = this.mouse.worldX - viewer.x;
+          const dz = this.mouse.worldZ - viewer.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.1) {
+            const clamped = Math.min(3.4, dist * 0.28);
+            lookX = (dx / dist) * clamped;
+            lookZ = (dz / dist) * clamped;
+          }
+        }
+
+        this.world?.updateCamera(viewer.x, viewer.z, lookX, lookZ, dt);
+      }
+    } else {
+      if (this.world?.visionConeGroup) {
+        this.world.visionConeGroup.visible = false;
+      }
+      this.fpsCrosshairEl?.classList.add('hidden');
+      this.sniperScopeEl?.classList.add('hidden');
     }
   }
 
@@ -3248,6 +3818,18 @@ export class StrikeOpsEngine {
 
       const pos = toMini(a.x, a.z);
 
+      // Pulsing minimap beacon ring whenever an ally is actively arming or disarming the Core!
+      const isAllyPlanting = Boolean(this.bomb.planter && this.bomb.planter.id === a.id);
+      const isAllyDefusing = Boolean(this.bomb.defuser && this.bomb.defuser.id === a.id);
+      if (isAllyPlanting || isAllyDefusing) {
+        const pulseR = cell * (1.2 + Math.abs(Math.sin(this.elapsedSec * 7.5)) * 1.15);
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, pulseR, 0, Math.PI * 2);
+        ctx.strokeStyle = isAllyDefusing ? 'rgba(34, 211, 238, 0.95)' : 'rgba(251, 146, 60, 0.95)';
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+      }
+
       if (a.isPlayer) {
         // Player mini FOV wedge
         ctx.beginPath();
@@ -3346,7 +3928,9 @@ export class StrikeOpsEngine {
           }
         : null,
       stimActive: Boolean(p && p.stimTimer > 0),
-      autoAimEnabled: this.autoAimEnabled
+      autoAimEnabled: this.autoAimEnabled,
+      cameraMode: this.cameraMode,
+      fpsAds: this.fps.ads
     });
   }
 
@@ -3778,12 +4362,22 @@ export class StrikeOpsEngine {
       case 'shot': {
         const def = WEAPONS[ev.weaponId] || WEAPONS.pistol;
         const shooter = this.actors.find((a) => a.id === ev.actorId);
+        const isLocalFPS = Boolean(shooter && shooter.isPlayer && this.cameraMode === 'fps');
+        const visMuzzle = isLocalFPS
+          ? this.world?.getFPSMuzzleWorldPos?.()
+          : shooter
+            ? this.world?.getActorMuzzleWorldPos?.(shooter)
+            : null;
+        const mx = visMuzzle ? visMuzzle.x : ev.mx;
+        const my = visMuzzle ? visMuzzle.y : 1.22;
+        const mz = visMuzzle ? visMuzzle.z : ev.mz;
         const shooterInPOV =
+          this.cameraMode === 'fps' ||
           !shooter ||
           shooter.isPlayer ||
           (viewer && this._canObserverSeeTarget(viewer, shooter));
-        if (shooterInPOV) {
-          this.world?.spawnMuzzleFlash(ev.mx, ev.mz, ev.ang || 0);
+        if (!isLocalFPS && shooterInPOV) {
+          this.world?.spawnMuzzleFlash(mx, mz, ev.ang || 0, def.id, my);
         }
         const distToViewer = viewer ? Math.hypot(ev.mx - viewer.x, ev.mz - viewer.z) : 0;
         const vol = Math.max(0.14, 1 - distToViewer / 36);
@@ -3791,10 +4385,10 @@ export class StrikeOpsEngine {
         if (Array.isArray(ev.rays)) {
           for (const [ex, ez, hitType] of ev.rays) {
             if (shooterInPOV || (viewer && this._isPointInViewerPOV(viewer, ex, ez))) {
-              this.world?.spawnTracer(ev.mx, ev.mz, ex, ez, def.tracerColor);
-              if (hitType === 1) this.world?.spawnHitSparks(ex, ez, 0xff4d4f);
-              else if (hitType === 2) this.world?.spawnHitSparks(ex, ez, 0x34d399);
-              else if (hitType === 3) this.world?.spawnHitSparks(ex, ez, 0xffd166);
+              this.world?.spawnTracer(mx, mz, ex, ez, def.tracerColor, def.id, my, 1.18);
+              if (hitType === 1) this.world?.spawnHitSparks(ex, ez, 0x4ef4ff, 1.18);
+              else if (hitType === 2) this.world?.spawnHitSparks(ex, ez, 0x34d399, 0.9);
+              else if (hitType === 3) this.world?.spawnHitSparks(ex, ez, 0x6ef7ff, 1.18);
             }
           }
         }
@@ -3847,13 +4441,27 @@ export class StrikeOpsEngine {
       !buyOpen &&
       (this.phase === 'BUY_PHASE' || this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')
     ) {
-      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ -= 1;
-      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ += 1;
-      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
-      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
+      let rawX = 0;
+      let rawZ = 0;
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) rawZ -= 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) rawZ += 1;
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) rawX -= 1;
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) rawX += 1;
       if (Math.abs(this.touch.moveX) > 0.08 || Math.abs(this.touch.moveY) > 0.08) {
-        moveX = this.touch.moveX;
-        moveZ = this.touch.moveY;
+        rawX = this.touch.moveX;
+        rawZ = this.touch.moveY;
+      }
+
+      if (this.cameraMode === 'fps' && (Math.abs(rawX) > 0.01 || Math.abs(rawZ) > 0.01)) {
+        const forward = -rawZ;
+        const strafe = rawX;
+        const cosA = Math.cos(p.angle);
+        const sinA = Math.sin(p.angle);
+        moveX = forward * cosA - strafe * sinA;
+        moveZ = forward * sinA + strafe * cosA;
+      } else {
+        moveX = rawX;
+        moveZ = rawZ;
       }
 
       // Responsive local client prediction
@@ -3864,42 +4472,75 @@ export class StrikeOpsEngine {
         p.vz = 0;
       }
 
-      // Local aiming & auto-aim lock
-      let lockedTarget = null;
-      if (
-        (this.autoAimEnabled || (this.touch.active && this.touch.autoFire)) &&
-        (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')
-      ) {
-        lockedTarget = this._findAutoAimTarget(p);
-      }
-
-      if (lockedTarget) {
-        const targetAng = Math.atan2(lockedTarget.z - p.z, lockedTarget.x - p.x);
-        p.angle = rotateTowards(p.angle, targetAng, 20.0 * dt);
-        if (Math.abs(normalizeAngle(targetAng - p.angle)) <= 0.24) {
-          firing = true;
-        }
-      } else if (this.touch.active) {
-        const aimMag = Math.hypot(this.touch.aimX, this.touch.aimY);
-        if (this.touch.aiming && aimMag > 0.12) {
-          p.angle = rotateTowards(p.angle, Math.atan2(this.touch.aimY, this.touch.aimX), 18.0 * dt);
-          if (!this.touch.autoFire && aimMag > 0.62) firing = true;
-        } else if (Math.hypot(moveX, moveZ) > 0.15) {
-          p.angle = rotateTowards(p.angle, Math.atan2(moveZ, moveX), 10.0 * dt);
-        }
-      } else {
-        if (this.mouse.hasMoved && this.world?.screenToWorld) {
-          const hit = this.world.screenToWorld(this.mouse.clientX, this.mouse.clientY);
-          if (hit && Number.isFinite(hit.x) && Number.isFinite(hit.z)) {
-            this.mouse.worldX = hit.x;
-            this.mouse.worldZ = hit.z;
-            const dx = hit.x - p.x;
-            const dz = hit.z - p.z;
-            if (dx * dx + dz * dz > 0.01) p.angle = Math.atan2(dz, dx);
+      if (this.cameraMode === 'fps') {
+        if (this.touch.active) {
+          if (this.touch.aiming && (Math.abs(this.touch.aimX) > 0.08 || Math.abs(this.touch.aimY) > 0.08)) {
+            const turnRate = (this.fps.ads ? 1.4 : 2.5) * dt;
+            p.angle = normalizeAngle(p.angle + this.touch.aimX * turnRate);
+            this.fps.pitch = Math.max(-0.68, Math.min(0.68, this.fps.pitch - this.touch.aimY * turnRate * 0.55));
+          }
+          if (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED') {
+            if (this.fps.touchFiring) {
+              firing = true;
+            } else if (this.touch.autoFire || this.autoAimEnabled) {
+              const t = this._findAutoAimTarget(p, 0.24);
+              if (t) {
+                const ta = Math.atan2(t.z - p.z, t.x - p.x);
+                p.angle = rotateTowards(p.angle, ta, 14.0 * dt);
+                if (Math.abs(normalizeAngle(ta - p.angle)) <= 0.14) firing = true;
+              }
+            }
+          }
+        } else if (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED') {
+          if (this.mouse.down) {
+            firing = true;
+          } else if (this.autoAimEnabled) {
+            const t = this._findAutoAimTarget(p, 0.16);
+            if (t) {
+              const ta = Math.atan2(t.z - p.z, t.x - p.x);
+              p.angle = rotateTowards(p.angle, ta, 14.0 * dt);
+              if (Math.abs(normalizeAngle(ta - p.angle)) <= 0.1) firing = true;
+            }
           }
         }
-        if (this.mouse.down && (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')) {
-          firing = true;
+      } else {
+        // Classic Top-Down aiming & auto-aim lock
+        let lockedTarget = null;
+        if (
+          (this.autoAimEnabled || (this.touch.active && this.touch.autoFire)) &&
+          (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')
+        ) {
+          lockedTarget = this._findAutoAimTarget(p);
+        }
+
+        if (lockedTarget) {
+          const targetAng = Math.atan2(lockedTarget.z - p.z, lockedTarget.x - p.x);
+          p.angle = rotateTowards(p.angle, targetAng, 20.0 * dt);
+          if (Math.abs(normalizeAngle(targetAng - p.angle)) <= 0.24) {
+            firing = true;
+          }
+        } else if (this.touch.active) {
+          const aimMag = Math.hypot(this.touch.aimX, this.touch.aimY);
+          if (this.touch.aiming && aimMag > 0.12) {
+            p.angle = rotateTowards(p.angle, Math.atan2(this.touch.aimY, this.touch.aimX), 18.0 * dt);
+            if (!this.touch.autoFire && aimMag > 0.62) firing = true;
+          } else if (Math.hypot(moveX, moveZ) > 0.15) {
+            p.angle = rotateTowards(p.angle, Math.atan2(moveZ, moveX), 10.0 * dt);
+          }
+        } else {
+          if (this.mouse.hasMoved && this.world?.screenToWorld) {
+            const hit = this.world.screenToWorld(this.mouse.clientX, this.mouse.clientY);
+            if (hit && Number.isFinite(hit.x) && Number.isFinite(hit.z)) {
+              this.mouse.worldX = hit.x;
+              this.mouse.worldZ = hit.z;
+              const dx = hit.x - p.x;
+              const dz = hit.z - p.z;
+              if (dx * dx + dz * dz > 0.01) p.angle = Math.atan2(dz, dx);
+            }
+          }
+          if (this.mouse.down && (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')) {
+            firing = true;
+          }
         }
       }
     }
@@ -3910,6 +4551,18 @@ export class StrikeOpsEngine {
     for (let i = 0; i < this.actors.length; i++) {
       const a = this.actors[i];
       if (!a._hasNetPos) continue;
+      // Pulsing minimap beacon ring whenever an ally is actively arming or disarming the Core!
+      const isAllyPlanting = Boolean(this.bomb.planter && this.bomb.planter.id === a.id);
+      const isAllyDefusing = Boolean(this.bomb.defuser && this.bomb.defuser.id === a.id);
+      if (isAllyPlanting || isAllyDefusing) {
+        const pulseR = cell * (1.2 + Math.abs(Math.sin(this.elapsedSec * 7.5)) * 1.15);
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, pulseR, 0, Math.PI * 2);
+        ctx.strokeStyle = isAllyDefusing ? 'rgba(34, 211, 238, 0.95)' : 'rgba(251, 146, 60, 0.95)';
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+      }
+
       if (a.isPlayer) {
         const err = Math.hypot(a._netX - a.x, a._netZ - a.z);
         if (err > 0.35) {

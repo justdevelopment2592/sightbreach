@@ -322,7 +322,7 @@ button:disabled {
 .hud-quick-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   pointer-events: auto;
 }
 
@@ -332,10 +332,10 @@ button:disabled {
   -webkit-backdrop-filter: var(--blur);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  padding: 6px 10px;
-  font-size: 11px;
+  padding: 5px 8px;
+  font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   color: var(--text-primary);
   transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
 }
@@ -491,6 +491,101 @@ button:disabled {
     opacity: 1;
     transform: translateX(-50%) scale(1);
   }
+}
+
+.ally-detonate-indicator {
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 268px;
+  max-width: 90vw;
+  padding: 8px 14px;
+  background: rgba(15, 23, 42, 0.88);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  border: 1px solid rgba(251, 146, 60, 0.72);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55), 0 0 18px rgba(249, 115, 22, 0.28);
+  pointer-events: none;
+  z-index: 25;
+}
+
+.ally-detonate-indicator.mode-defuse {
+  border-color: rgba(56, 189, 248, 0.75);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55), 0 0 18px rgba(34, 211, 238, 0.28);
+}
+
+.ally-det-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ally-det-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fb923c;
+  box-shadow: 0 0 10px #fb923c;
+  flex-shrink: 0;
+  animation: allyDetPulse 0.75s ease-in-out infinite alternate;
+}
+
+.ally-detonate-indicator.mode-defuse .ally-det-dot {
+  background: #22d3ee;
+  box-shadow: 0 0 10px #22d3ee;
+}
+
+@keyframes allyDetPulse {
+  from { opacity: 0.45; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1.2); }
+}
+
+.ally-det-title {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fed7aa;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ally-detonate-indicator.mode-defuse .ally-det-title {
+  color: #bae6fd;
+}
+
+.ally-det-pct {
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.ally-det-track {
+  width: 100%;
+  height: 6px;
+  background: rgba(148, 163, 184, 0.2);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.ally-det-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #f97316, #fbbf24);
+  border-radius: 999px;
+  box-shadow: 0 0 10px rgba(251, 146, 60, 0.65);
+  transition: width 0.06s linear;
+}
+
+.ally-detonate-indicator.mode-defuse .ally-det-fill {
+  background: linear-gradient(90deg, #06b6d4, #34d399);
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.65);
 }
 
 .action-prompt {
@@ -3912,6 +4007,12 @@ body.touch-mode .hud-chip {
     font-size: 9px;
   }
 
+  .ally-detonate-indicator {
+    top: calc(64px + env(safe-area-inset-top, 0px));
+    min-width: 210px;
+    padding: 6px 12px;
+  }
+
   .action-prompt {
     bottom: calc(282px + env(safe-area-inset-bottom, 0px));
     min-width: 200px;
@@ -4427,6 +4528,12 @@ body.touch-mode .hud-chip {
     font-size: 9px;
   }
 
+  .ally-detonate-indicator {
+    top: 56px;
+    min-width: 210px;
+    padding: 5px 12px;
+  }
+
   .action-prompt {
     bottom: 78px;
     min-width: 196px;
@@ -4804,5 +4911,241 @@ body.touch-mode .hud-chip {
   .val-ai-btn {
     padding: 6px 12px;
     font-size: 12.5px;
+  }
+}
+
+/* ==========================================================================
+   3D First-Person Shooter (FPS) Center Crosshair, Sniper Scope & Mobile Controls
+   ========================================================================== */
+.fps-crosshair {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 30px;
+  height: 30px;
+  margin-left: -15px;
+  margin-top: -15px;
+  pointer-events: none;
+  z-index: 25;
+  transition: transform 0.08s ease-out;
+}
+
+.fps-crosshair.ads {
+  transform: scale(0.72);
+}
+
+.fps-ch {
+  position: absolute;
+  background: rgba(240, 253, 250, 0.95);
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.95);
+  transition: background 0.08s ease;
+}
+
+.fps-ch.top {
+  width: 2px;
+  height: 8px;
+  top: 0;
+  left: 14px;
+}
+
+.fps-ch.bottom {
+  width: 2px;
+  height: 8px;
+  bottom: 0;
+  left: 14px;
+}
+
+.fps-ch.left {
+  width: 8px;
+  height: 2px;
+  left: 0;
+  top: 14px;
+}
+
+.fps-ch.right {
+  width: 8px;
+  height: 2px;
+  right: 0;
+  top: 14px;
+}
+
+.fps-ch-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  border-radius: 50%;
+  background: #22f5c8;
+  box-shadow: 0 0 5px rgba(34, 245, 200, 0.95);
+}
+
+.fps-crosshair.locked .fps-ch {
+  background: #ff4655;
+}
+
+.fps-crosshair.locked .fps-ch-dot {
+  background: #ff4655;
+  box-shadow: 0 0 8px rgba(255, 70, 85, 0.95);
+}
+
+/* Sniper Scope Overlay */
+.sniper-scope {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 24;
+  background: radial-gradient(circle at center, transparent 0%, transparent 33%, rgba(6, 10, 16, 0.96) 44%, #05070c 100%);
+}
+
+.scope-ring {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(76vh, 76vw);
+  height: min(76vh, 76vw);
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2px solid rgba(148, 163, 184, 0.35);
+  box-shadow: inset 0 0 32px rgba(0, 0, 0, 0.85);
+}
+
+.scope-h {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  background: rgba(15, 23, 42, 0.9);
+}
+
+.scope-v {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: rgba(15, 23, 42, 0.9);
+}
+
+.scope-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  border-radius: 50%;
+  background: #ff4655;
+  box-shadow: 0 0 10px rgba(255, 70, 85, 0.95);
+}
+
+/* FPS Mobile Touch-Drag Look Pad + FIRE & ADS Buttons */
+.fps-look-pad,
+.touch-fire-btn,
+.touch-ads-btn {
+  display: none;
+}
+
+body.fps-mode .fps-look-pad {
+  display: block;
+  position: absolute;
+  top: 56px;
+  right: 0;
+  width: 54%;
+  bottom: 64px;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 15;
+}
+
+body.fps-mode #stick-aim {
+  display: none;
+}
+
+body.fps-mode .touch-fire-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  right: max(22px, env(safe-area-inset-right, 0px));
+  bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, rgba(255, 84, 99, 0.92), rgba(220, 38, 38, 0.86));
+  border: 2px solid rgba(254, 202, 202, 0.85);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  box-shadow: 0 8px 24px rgba(255, 70, 85, 0.5);
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 18;
+  transition: transform 0.08s ease, filter 0.08s ease;
+}
+
+body.fps-mode .touch-fire-btn.pressed,
+body.fps-mode .touch-fire-btn:active {
+  transform: scale(0.91);
+  filter: brightness(1.18);
+}
+
+body.fps-mode .touch-ads-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  right: max(108px, calc(108px + env(safe-area-inset-right, 0px)));
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(13, 18, 26, 0.82);
+  border: 1.5px solid rgba(56, 189, 248, 0.65);
+  color: #bae6fd;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 18;
+}
+
+body.fps-mode .touch-ads-btn.active {
+  background: rgba(0, 229, 255, 0.28);
+  border-color: var(--val-cyan);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(0, 229, 255, 0.45);
+}
+
+@media (max-width: 680px), (pointer: coarse) and (orientation: portrait) and (max-width: 820px) {
+  body.fps-mode .touch-fire-btn {
+    bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    right: max(18px, env(safe-area-inset-right, 0px));
+    width: 72px;
+    height: 72px;
+  }
+  body.fps-mode .touch-ads-btn {
+    bottom: calc(174px + env(safe-area-inset-bottom, 0px));
+    right: max(26px, env(safe-area-inset-right, 0px));
+  }
+  body.fps-mode .ability-dock {
+    right: calc(102px + env(safe-area-inset-right, 0px));
+  }
+}
+
+@media (max-height: 540px) and (orientation: landscape),
+  (pointer: coarse) and (orientation: landscape) and (max-width: 1060px) {
+  body.fps-mode .ability-dock {
+    right: calc(114px + env(safe-area-inset-right, 0px));
+  }
+  body.fps-mode .touch-ads-btn {
+    right: max(28px, env(safe-area-inset-right, 0px));
+    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+    width: 44px;
+    height: 44px;
   }
 }

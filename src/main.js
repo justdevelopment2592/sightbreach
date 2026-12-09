@@ -3,7 +3,7 @@ import { WEAPONS, WEAPON_SKINS, AUTO_BUY_PRESETS } from './config/weapons.js';
 import { AGENT_ROLE_LIST } from './config/agents.js';
 import { WorldRenderer } from './game/world.js';
 import { SoundEngine } from './game/audio.js';
-import { AdAndProfileManager } from './game/adManager.js';
+import { AdAndProfileManager } from './game/profileManager.js';
 import { HUDController } from './ui/hud.js';
 import { StrikeOpsEngine } from './game/engine.js';
 import {

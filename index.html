@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#0d1117" />
   <meta name="mobile-web-app-capable" content="yes" />
   <title>SIGHTBREACH — Offline Tactical Shooter</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1117'/%3E%3Cpath d='M32 10l18 22-18 22-18-22z' fill='none' stroke='%234ef4ff' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23ff4655'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,700;1,800&display=swap" rel="stylesheet" />
@@ -23,6 +24,19 @@
       <span class="ch-line left"></span>
       <span class="ch-line right"></span>
       <span class="ch-dot"></span>
+    </div>
+    <div id="fps-crosshair" class="fps-crosshair hidden">
+      <span class="fps-ch top"></span>
+      <span class="fps-ch bottom"></span>
+      <span class="fps-ch left"></span>
+      <span class="fps-ch right"></span>
+      <span class="fps-ch-dot"></span>
+    </div>
+    <div id="sniper-scope" class="sniper-scope hidden">
+      <div class="scope-ring"></div>
+      <div class="scope-h"></div>
+      <div class="scope-v"></div>
+      <div class="scope-dot"></div>
     </div>
 
     <!-- Tactical HUD -->
@@ -66,6 +80,8 @@
       <!-- Top-Right Controls & Killfeed -->
       <div class="top-right-panel">
         <div class="hud-quick-actions">
+          <button id="btn-cam-hud" class="hud-chip active"
+            title="Switch 3D FPS / Top-Down Camera (P)">CAM:FPS</button>
           <button id="btn-autoaim-hud" class="hud-chip active"
             title="Toggle Auto-Aim Within Gun Range">AIM:AUTO</button>
           <button id="btn-autobuy-hud" class="hud-chip" title="Run Auto-Buy Preset (F)">AUTO [F]</button>
@@ -81,6 +97,17 @@
       <div id="center-banner" class="center-banner hidden">
         <div id="banner-title" class="banner-title">ROUND 1</div>
         <div id="banner-sub" class="banner-sub">ELIMINATE HOSTILES OR PLANT BOMB</div>
+      </div>
+
+      <div id="ally-detonate-indicator" class="ally-detonate-indicator hidden">
+        <div class="ally-det-head">
+          <span class="ally-det-dot"></span>
+          <span id="ally-det-title" class="ally-det-title">ALLY ARMING CORE</span>
+          <span id="ally-det-pct" class="ally-det-pct">0%</span>
+        </div>
+        <div class="ally-det-track">
+          <div id="ally-det-bar" class="ally-det-fill"></div>
+        </div>
       </div>
 
       <div id="action-prompt" class="action-prompt hidden">
@@ -158,6 +185,7 @@
 
       <!-- Mobile Touch Controls Overlay -->
       <div id="touch-controls" class="touch-controls hidden">
+        <div id="fps-look-pad" class="fps-look-pad"></div>
         <div id="stick-move" class="joystick-zone left">
           <div class="joystick-base">
             <div id="knob-move" class="joystick-knob"></div>
@@ -168,6 +196,8 @@
             <div id="knob-aim" class="joystick-knob aim"></div>
           </div>
         </div>
+        <button id="touch-fire" class="touch-fire-btn" type="button">FIRE</button>
+        <button id="touch-ads" class="touch-ads-btn" type="button">ADS</button>
         <div class="touch-action-cluster">
           <button id="touch-autofire" class="touch-btn active">AUTO</button>
           <button id="touch-reload" class="touch-btn">RLD</button>

@@ -21,6 +21,7 @@ export class HUDController {
     this.phaseEl = document.getElementById('round-phase');
 
     // Top-right quick actions & killfeed
+    this.btnCamHud = document.getElementById('btn-cam-hud');
     this.btnAutoAimHud = document.getElementById('btn-autoaim-hud');
     this.btnAutoBuyHud = document.getElementById('btn-autobuy-hud');
     this.btnBuyHud = document.getElementById('btn-buy-hud');
@@ -50,6 +51,10 @@ export class HUDController {
     this.actionPromptEl = document.getElementById('action-prompt');
     this.actionPromptTextEl = document.getElementById('action-prompt-text');
     this.actionProgressBarEl = document.getElementById('action-progress-bar');
+    this.allyDetonateEl = document.getElementById('ally-detonate-indicator');
+    this.allyDetonateTitleEl = document.getElementById('ally-det-title');
+    this.allyDetonatePctEl = document.getElementById('ally-det-pct');
+    this.allyDetonateBarEl = document.getElementById('ally-det-bar');
 
     // Vitals & cash
     this.cashEl = document.getElementById('hud-cash');
@@ -70,6 +75,9 @@ export class HUDController {
 
     // Touch controls
     this.touchControlsEl = document.getElementById('touch-controls');
+    this.fpsLookPadEl = document.getElementById('fps-look-pad');
+    this.touchFireBtn = document.getElementById('touch-fire');
+    this.touchAdsBtn = document.getElementById('touch-ads');
     this.stickMoveEl = document.getElementById('stick-move');
     this.knobMoveEl = document.getElementById('knob-move');
     this.stickAimEl = document.getElementById('stick-aim');
@@ -239,7 +247,15 @@ export class HUDController {
       }
     }
 
-    // Auto-Aim chip state
+    // Auto-Aim & Camera Mode chip states
+    if (this.btnCamHud && snapshot.cameraMode) {
+      const isFps = snapshot.cameraMode === 'fps';
+      this.btnCamHud.textContent = isFps ? 'CAM:FPS' : 'CAM:TOP';
+      this.btnCamHud.classList.toggle('active', isFps);
+    }
+    if (this.touchAdsBtn && snapshot.fpsAds !== undefined) {
+      this.touchAdsBtn.classList.toggle('active', Boolean(snapshot.fpsAds));
+    }
     if (this.btnAutoAimHud && snapshot.autoAimEnabled !== undefined) {
       const on = Boolean(snapshot.autoAimEnabled);
       this.btnAutoAimHud.textContent = on ? 'AIM:AUTO' : 'AIM:MAN';
@@ -402,6 +418,27 @@ export class HUDController {
         this.bannerEl?.classList.add('hidden');
         this.bannerTimer = null;
       }, durationMs);
+    }
+  }
+
+  setAllyCoreAction({ visible = false, mode = 'plant', actorName = 'ALLY', siteId = '', progress01 = 0 } = {}) {
+    if (!this.allyDetonateEl) return;
+    this.allyDetonateEl.classList.toggle('hidden', !visible);
+    if (!visible) return;
+
+    const isDefuse = mode === 'defuse';
+    this.allyDetonateEl.classList.toggle('mode-defuse', isDefuse);
+    const pct = Math.round(Math.max(0, Math.min(1, Number(progress01) || 0)) * 100);
+    const siteTag = siteId ? ` • SITE ${siteId}` : '';
+    const actionWord = isDefuse ? 'DISARMING CORE' : 'DETONATING CORE';
+    if (this.allyDetonateTitleEl) {
+      this.allyDetonateTitleEl.textContent = `${actorName} ${actionWord}${siteTag}`;
+    }
+    if (this.allyDetonatePctEl) {
+      this.allyDetonatePctEl.textContent = `${pct}%`;
+    }
+    if (this.allyDetonateBarEl) {
+      this.allyDetonateBarEl.style.width = `${pct}%`;
     }
   }
 
@@ -824,7 +861,11 @@ export class HUDController {
       this._setTouchEnabled(!this.touchEnabled);
     });
 
-    // HUD Auto-Aim, Auto-Buy & Buy shortcut buttons
+    // HUD Camera Mode, Auto-Aim, Auto-Buy & Buy shortcut buttons
+    this.btnCamHud?.addEventListener('click', () => {
+      this.engine?.toggleCameraMode();
+    });
+
     this.btnAutoAimHud?.addEventListener('click', () => {
       this.engine?.toggleAutoAim();
     });
@@ -887,6 +928,96 @@ export class HUDController {
         this._emitTouchInput();
       });
     }
+
+    // FPS Touch-Drag Look Pad (Right half of screen — COD Mobile / Valorant Mobile feel)
+    if (this.fpsLookPadEl) {
+      let lookPointerId = null;
+      let lastX = 0;
+      let lastY = 0;
+
+      const endLook = (e) => {
+        if (lookPointerId === null) return;
+        if (e && e.pointerId !== undefined && e.pointerId !== lookPointerId) return;
+        lookPointerId = null;
+      };
+
+      const preventScroll = (e) => {
+        if (e.cancelable) e.preventDefault();
+      };
+      this.fpsLookPadEl.addEventListener('touchstart', preventScroll, { passive: false });
+      this.fpsLookPadEl.addEventListener('touchmove', preventScroll, { passive: false });
+
+      this.fpsLookPadEl.addEventListener('pointerdown', (e) => {
+        if (lookPointerId !== null) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.preventDefault();
+        lookPointerId = e.pointerId;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        try {
+          this.fpsLookPadEl.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore
+        }
+      });
+
+      this.fpsLookPadEl.addEventListener('pointermove', (e) => {
+        if (lookPointerId === null || e.pointerId !== lookPointerId) return;
+        e.preventDefault();
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        this.engine?.applyTouchLook?.(dx, dy);
+      });
+
+      this.fpsLookPadEl.addEventListener('pointerup', endLook);
+      this.fpsLookPadEl.addEventListener('pointercancel', endLook);
+      this.fpsLookPadEl.addEventListener('lostpointercapture', endLook);
+      window.addEventListener('pointerup', endLook);
+      window.addEventListener('pointercancel', endLook);
+      this._stickResetters.push(() => {
+        lookPointerId = null;
+      });
+    }
+
+    // FPS Dedicated FIRE Hold Button
+    if (this.touchFireBtn) {
+      let firePointerId = null;
+      const releaseFire = (e) => {
+        if (firePointerId === null) return;
+        if (e && e.pointerId !== undefined && e.pointerId !== firePointerId) return;
+        firePointerId = null;
+        this.touchFireBtn.classList.remove('pressed');
+        this.engine?.setTouchFire?.(false);
+      };
+      this.touchFireBtn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        firePointerId = e.pointerId;
+        this.touchFireBtn.setPointerCapture?.(e.pointerId);
+        this.touchFireBtn.classList.add('pressed');
+        this.engine?.setTouchFire?.(true);
+      });
+      this.touchFireBtn.addEventListener('pointerup', releaseFire);
+      this.touchFireBtn.addEventListener('pointercancel', releaseFire);
+      this.touchFireBtn.addEventListener('lostpointercapture', releaseFire);
+      window.addEventListener('pointerup', releaseFire);
+      window.addEventListener('pointercancel', releaseFire);
+      this._stickResetters.push(() => {
+        firePointerId = null;
+        this.touchFireBtn.classList.remove('pressed');
+        this.engine?.setTouchFire?.(false);
+      });
+    }
+
+    // FPS ADS / Sniper Scope Toggle Button
+    this.touchAdsBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const on = this.engine?.toggleAds?.();
+      this.touchAdsBtn.classList.toggle('active', Boolean(on));
+    });
 
     // Reload button
     this.touchReloadBtn?.addEventListener('pointerdown', (e) => {

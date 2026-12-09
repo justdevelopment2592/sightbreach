@@ -12,6 +12,7 @@ import {
 import { WEAPONS } from '../config/weapons.js';
 import { AGENT_ROLES } from '../config/agents.js';
 import { raycastMap, raycastVision, getWallShape } from './pathfinding.js';
+import { buildRealisticGun, preloadCustomWeaponModels, isCustomWeaponReady } from './weaponModels.js';
 
 const CONE_RAYS = 48;
 const CIRCLE_RAYS = 24;
@@ -49,13 +50,32 @@ export class WorldRenderer {
     this.scene.background = new THREE.Color(0x283042);
     this.scene.fog = new THREE.FogExp2(0x283042, 0.0042);
 
-    // Camera (angled top-down tactical perspective)
+    // Camera (supports both True 3D First-Person Shooter & Top-Down Tactical views)
     const aspect = (window.innerWidth || 1) / Math.max(1, window.innerHeight || 1);
-    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.5, 220);
+    this.cameraMode = 'fps';
+    this.camera = new THREE.PerspectiveCamera(78, aspect, 0.02, 240);
+    this.camera.rotation.order = 'YXZ';
+    this.scene.add(this.camera);
     this.camScale = 1.0;
     this.camFocus = new THREE.Vector3(0, 0, 0);
     this.camera.position.set(0, CAMERA_OFFSET_Y, CAMERA_OFFSET_Z);
     this.camera.lookAt(this.camFocus);
+    this._fpsTargetFov = 78;
+    this._fpsCurrentFov = 78;
+    this._fpsAdsBlend = 0;
+    this._fpsReloadBlend = 0;
+    this._fpsMuzzleTimer = 0;
+    this._fpsWeaponKey = '';
+    this._fpsRecoilZ = 0;
+    this._fpsRecoilPitch = 0;
+    this._fpsBobPhase = 0;
+    this._fpsBobAmp = 0;
+    this._fpsPumpTime = 0;
+    this._fpsBoltTime = 0;
+    this._fpsCoreFlare = 0;
+    this._fpsTime = 0;
+    this._fpsAnimParts = null;
+    this._fpsCurrentWeaponId = 'pistol';
 
     // Camera shake & raycasting helpers (reused to avoid GC churn)
     this.shakeIntensity = 0;
@@ -75,10 +95,218 @@ export class WorldRenderer {
     // Build core world systems
     this._setupLighting();
     this._initSharedAssets();
+    this._buildSkyDome();
     this._buildMap();
     this._buildVisionCone();
     this._buildPlantedBomb();
     this._buildSnowfall();
+    this._buildFPSViewModel();
+
+    // Track spawned actors so async custom GLB gun models (smg, rifle, sniper) auto-swap in seamlessly
+    this._trackedActors = new Set();
+    preloadCustomWeaponModels((loadedId) => {
+      this._fpsWeaponKey = '';
+      for (const actor of this._trackedActors) {
+        if (actor && actor.visuals && actor._renderedWeaponId === loadedId) {
+          actor.visuals._worldGunKey = '';
+          this.updateActorWeapon(actor, loadedId, actor.skinColor);
+        }
+      }
+    });
+  }
+
+  _buildSkyDome() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 32;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0.0, '#3a4b78'); // deep crisp alpine zenith
+    grad.addColorStop(0.36, '#7a92c4'); // cool winter lavender sky
+    grad.addColorStop(0.54, '#d9d8ea'); // frosted cloud haze
+    grad.addColorStop(0.66, '#f4cfb3'); // warm Venetian afternoon horizon glow
+    grad.addColorStop(0.82, '#505a74');
+    grad.addColorStop(1.0, '#1e2433');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 32, 256);
+
+    const skyTex = new THREE.CanvasTexture(canvas);
+    skyTex.colorSpace = THREE.SRGBColorSpace;
+    this._trackTex(skyTex);
+
+    const skyGeo = this._trackGeo(new THREE.SphereGeometry(185, 24, 16));
+    const skyMat = this._trackMat(
+      new THREE.MeshBasicMaterial({
+        map: skyTex,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false
+      })
+    );
+    this.skyDome = new THREE.Mesh(skyGeo, skyMat);
+    this.skyDome.visible = false;
+    this.scene.add(this.skyDome);
+  }
+
+  _buildFPSViewModel() {
+    this.fpsViewRoot = new THREE.Group();
+    this.fpsViewRoot.visible = false;
+    this.camera.add(this.fpsViewRoot);
+
+    this.fpsGunPivot = new THREE.Group();
+    this.fpsGunPivot.position.set(0.24, -0.23, -0.45);
+    this.fpsViewRoot.add(this.fpsGunPivot);
+
+    // Dedicated tri-light studio rig on the weapon viewmodel (warm key + cool rim + Ion cyan core bounce!)
+    const vmLight = new THREE.PointLight(0xfff4e2, 2.5, 4.6);
+    vmLight.position.set(-0.22, 0.44, 0.36);
+    this.fpsViewRoot.add(vmLight);
+
+    const vmRim = new THREE.PointLight(0xaad8ff, 1.45, 3.8);
+    vmRim.position.set(0.38, 0.16, -0.35);
+    this.fpsViewRoot.add(vmRim);
+
+    this.vmCyanLight = new THREE.PointLight(0x3cf4ff, 0.5, 2.4);
+    this.vmCyanLight.position.set(0.08, -0.06, -0.28);
+    this.fpsViewRoot.add(this.vmCyanLight);
+
+    // Dynamic 3D gun + sculpted gloved hands container (rebuilt when weapon or skin changes)
+    this.fpsWeaponMeshGroup = new THREE.Group();
+    this.fpsGunPivot.add(this.fpsWeaponMeshGroup);
+    this._fpsRestPos = [0.22, -0.21, -0.44];
+    this._fpsAdsPos = [0.0, -0.115, -0.33];
+
+    // First-person Valorant-Ion hard-light geometric cyan-white triangular shard muzzle flash!
+    const flashGroup = new THREE.Group();
+    const coreFlashMat = this._trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xd8fdff,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    const shardFlashMat = this._trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x3ef4ff,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    const coreGeo = this._trackGeo(new THREE.OctahedronGeometry(0.036, 0));
+    const coreMesh = new THREE.Mesh(coreGeo, coreFlashMat);
+    coreMesh.scale.set(1.0, 1.0, 2.0);
+    flashGroup.add(coreMesh);
+
+    const shardGeo = this._trackGeo(new THREE.ConeGeometry(0.022, 0.12, 3));
+    for (let i = 0; i < 4; i++) {
+      const ang = (i * Math.PI) / 2 + Math.PI / 4;
+      const shard = new THREE.Mesh(shardGeo, shardFlashMat);
+      shard.position.set(Math.cos(ang) * 0.045, Math.sin(ang) * 0.045, -0.035);
+      shard.rotation.z = ang - Math.PI / 2;
+      shard.rotation.x = -0.38;
+      flashGroup.add(shard);
+    }
+    flashGroup.visible = false;
+    this.fpsMuzzleFlash = flashGroup;
+    this.fpsGunPivot.add(this.fpsMuzzleFlash);
+
+    this._rebuildFPSWeaponMesh('pistol', 0x465264);
+  }
+
+  _rebuildFPSWeaponMesh(weaponId, skinColor = 0x465264) {
+    const key = `${weaponId}:${skinColor}:${isCustomWeaponReady(weaponId) ? 1 : 0}`;
+    if (this._fpsWeaponKey === key) return;
+    this._fpsWeaponKey = key;
+    this._fpsCurrentWeaponId = weaponId;
+    this._fpsPumpTime = 0;
+    this._fpsBoltTime = 0;
+
+    while (this.fpsWeaponMeshGroup.children.length > 0) {
+      this.fpsWeaponMeshGroup.remove(this.fpsWeaponMeshGroup.children[0]);
+    }
+
+    const built = buildRealisticGun(weaponId, skinColor, { withHands: true });
+    this.fpsWeaponMeshGroup.add(built.group);
+    this._fpsRestPos = built.restPos;
+    this._fpsAdsPos = built.adsPos;
+    this._fpsAnimParts = built.animParts || null;
+
+    if (this.fpsMuzzleFlash) {
+      this.fpsMuzzleFlash.position.set(0, 0.024, built.muzzleZ);
+    }
+  }
+
+  setCameraMode(mode) {
+    this.cameraMode = mode === 'topdown' ? 'topdown' : 'fps';
+    if (this.cameraMode === 'fps') {
+      this.camera.near = 0.02;
+      this.camera.far = 240;
+      if (this.visionConeGroup) this.visionConeGroup.visible = false;
+      if (this.rangeIndicatorGroup) this.rangeIndicatorGroup.visible = false;
+    } else {
+      this.camera.near = 0.5;
+      this.camera.far = 220;
+      if (this.fpsViewRoot) this.fpsViewRoot.visible = false;
+      if (this.skyDome) this.skyDome.visible = false;
+    }
+    this.resize();
+  }
+
+  getFPSMuzzleWorldPos() {
+    if (!this.camera) return null;
+    this.camera.updateMatrixWorld(true);
+    const out = new THREE.Vector3();
+    if (this.fpsViewRoot && this.fpsViewRoot.visible && this.fpsMuzzleFlash) {
+      this.fpsMuzzleFlash.getWorldPosition(out);
+      return { x: out.x, y: out.y, z: out.z };
+    }
+    // Scoped sniper fallback: slightly below camera eye directly down the scope axis
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    out.copy(this.camera.position).addScaledVector(fwd, 0.72);
+    out.y -= 0.1;
+    return { x: out.x, y: out.y, z: out.z };
+  }
+
+  getActorMuzzleWorldPos(actor) {
+    if (!actor || !actor.visuals) return null;
+    const anchor = actor.visuals._worldMuzzleAnchor;
+    if (anchor && actor.mesh) {
+      actor.mesh.updateMatrixWorld(true);
+      const out = new THREE.Vector3();
+      anchor.getWorldPosition(out);
+      return { x: out.x, y: out.y, z: out.z };
+    }
+    const cosA = Math.cos(actor.angle || 0);
+    const sinA = Math.sin(actor.angle || 0);
+    return {
+      x: (actor.x || 0) + cosA * 0.75 - sinA * 0.18,
+      y: 1.22,
+      z: (actor.z || 0) + sinA * 0.75 + cosA * 0.18
+    };
+  }
+
+  triggerFPSMuzzleFlash(recoilKick = 0.055, recoilPitch = 0.024, weaponId = null, isAirburst = false) {
+    const wid = weaponId || this._fpsCurrentWeaponId;
+    this._fpsMuzzleTimer = wid === 'sniper' ? 0.085 : wid === 'shotgun' ? 0.072 : 0.05;
+    this._fpsRecoilZ = Math.min(0.055, this._fpsRecoilZ + recoilKick * 0.52);
+    this._fpsRecoilPitch = Math.min(0.085, this._fpsRecoilPitch + recoilPitch);
+    this._fpsCoreFlare = 1.0;
+
+    if (this.fpsMuzzleFlash) {
+      const fScale = wid === 'sniper' ? 1.65 : wid === 'shotgun' ? (isAirburst ? 1.55 : 1.38) : 0.95;
+      this.fpsMuzzleFlash.scale.set(fScale, fScale, fScale);
+    }
+
+    // Trigger signature Valorant Ion mechanical cycling animations!
+    if (wid === 'shotgun') {
+      this._fpsPumpTime = 0.62;
+    } else if (wid === 'sniper') {
+      this._fpsBoltTime = 0.84;
+    }
   }
 
   /**
@@ -2076,6 +2304,7 @@ export class WorldRenderer {
 
     // Attach to scene & store references on actor
     this.scene.add(group);
+    this._trackedActors?.add(actor);
 
     actor.mesh = group;
     actor.visuals = {
@@ -2126,44 +2355,48 @@ export class WorldRenderer {
     const weapon = WEAPONS[weaponId] || WEAPONS.pistol;
 
     // Color weapon with skinColor if provided, else dark gunmetal
-    const targetHex = skinColor !== undefined && skinColor !== null ? skinColor : 0x2b313a;
+    const targetHex = skinColor !== undefined && skinColor !== null ? skinColor : 0x3b4554;
     v.gunMaterial.color.set(targetHex);
     v.gunMaterial.userData.baseColor.copy(v.gunMaterial.color);
 
-    // Adjust barrel length, thickness, receiver size, and scope by weapon type
-    const barrelLen = weapon.barrelLength || 0.45;
-    let bodyScaleX = 0.72;
-    let bodyScaleY = 0.9;
-    let barrelWidth = 0.85;
-    let showScope = false;
+    // Replace primitive placeholder meshes with our realistic Short / Medium / Long 3D firearm!
+    if (v.gunBody) v.gunBody.visible = false;
+    if (v.gunBarrel) v.gunBarrel.visible = false;
+    if (v.gunScope) v.gunScope.visible = false;
 
-    if (weapon.id === 'pistol') {
-      bodyScaleX = 0.56;
-      bodyScaleY = 0.85;
-      barrelWidth = 0.78;
-    } else if (weapon.id === 'smg') {
-      bodyScaleX = 0.82;
-      bodyScaleY = 1.05;
-      barrelWidth = 0.95;
-    } else if (weapon.id === 'shotgun') {
-      bodyScaleX = 1.02;
-      bodyScaleY = 1.12;
-      barrelWidth = 1.35;
-    } else if (weapon.id === 'rifle') {
-      bodyScaleX = 1.12;
-      bodyScaleY = 1.08;
-      barrelWidth = 1.05;
-    } else if (weapon.id === 'sniper') {
-      bodyScaleX = 1.24;
-      bodyScaleY = 1.05;
-      barrelWidth = 0.9;
-      showScope = true;
+    const key = `${weapon.id}:${targetHex}:${isCustomWeaponReady(weapon.id) ? 1 : 0}`;
+    if (v._worldGunKey !== key && v.gunGroup) {
+      v._worldGunKey = key;
+      if (v._worldGunModel) {
+        v.gunGroup.remove(v._worldGunModel);
+      }
+      const built = buildRealisticGun(weapon.id, targetHex, { withHands: false });
+      // Rotate -Z barrel forward to +X operator forward and tune 3rd-person stance per weapon class!
+      built.group.rotation.y = -Math.PI * 0.5;
+      if (weapon.id === 'shotgun') {
+        built.group.scale.set(1.24, 1.24, 1.24);
+        built.group.position.set(0.06, 0.0, 0.03);
+        built.group.rotation.z = -0.05;
+      } else if (weapon.id === 'sniper') {
+        built.group.scale.set(1.18, 1.18, 1.18);
+        built.group.position.set(0.08, 0.06, -0.01);
+        built.group.rotation.z = 0.04;
+      } else if (weapon.id === 'pistol') {
+        built.group.scale.set(1.32, 1.32, 1.32);
+        built.group.position.set(0.04, 0.02, 0);
+      } else {
+        built.group.scale.set(1.18, 1.18, 1.18);
+        built.group.position.set(0.04, 0.03, 0);
+      }
+      // Exact 3D muzzle tip anchor attached directly to the character's held gun barrel!
+      const muzzleAnchor = new THREE.Object3D();
+      muzzleAnchor.position.set(0, 0.02, built.muzzleZ);
+      built.group.add(muzzleAnchor);
+      v._worldMuzzleAnchor = muzzleAnchor;
+
+      v.gunGroup.add(built.group);
+      v._worldGunModel = built.group;
     }
-
-    v.gunBody.scale.set(bodyScaleX, bodyScaleY, 1);
-    v.gunBarrel.position.x = 0.04 + 0.21 * bodyScaleX;
-    v.gunBarrel.scale.set(barrelLen, barrelWidth, barrelWidth);
-    v.gunScope.visible = showScope;
   }
 
   setActorBombCarry(actor, hasBomb) {
@@ -2171,7 +2404,7 @@ export class WorldRenderer {
     actor.visuals.bombPackMesh.visible = Boolean(hasBomb);
   }
 
-  syncActor(actor, visible, dt = 0.016) {
+  syncActor(actor, visible, dt = 0.016, showHpBar = visible) {
     if (!actor || !actor.mesh || !actor.visuals) return;
     const v = actor.visuals;
     const angle = actor.angle || 0;
@@ -2280,7 +2513,7 @@ export class WorldRenderer {
         v.isDeadVisual = false;
       }
 
-      const showHp = Boolean(visible);
+      const showHp = Boolean(visible && showHpBar);
       v.hpGroup.visible = showHp;
       if (showHp) {
         const maxHp = actor.maxHp || 100;
@@ -2288,15 +2521,17 @@ export class WorldRenderer {
         const armorVal = Math.max(0, Math.min(100, Math.round(actor.armor ?? 0)));
         const reloading = Boolean(actor.reloading);
         const statusTag =
-          (actor.blindTimer || 0) > 0
-            ? 'BLIND'
-            : (actor.stimTimer || 0) > 0
-              ? 'BOOST'
-              : (actor.revealedTimer || 0) > 0
-                ? 'RECON'
-                : reloading
-                  ? 'RLD'
-                  : '';
+          actor._coreAction
+            ? actor._coreAction
+            : (actor.blindTimer || 0) > 0
+              ? 'BLIND'
+              : (actor.stimTimer || 0) > 0
+                ? 'BOOST'
+                : (actor.revealedTimer || 0) > 0
+                  ? 'RECON'
+                  : reloading
+                    ? 'RLD'
+                    : '';
         const roleTag = AGENT_ROLES[actor.agentRole]?.shortTag || '';
         const gaugeKey = `${hpVal}|${armorVal}|${statusTag}|${roleTag}|${actor.name || ''}`;
         if (v.lastGaugeKey !== gaugeKey) {
@@ -2546,24 +2781,30 @@ export class WorldRenderer {
     this.bombAlertRingMat.opacity = 0.18 + pulse * 0.48;
   }
 
-  spawnTracer(x0, z0, x1, z1, color = 0xffe48f) {
+  spawnTracer(x0, z0, x1, z1, color = 0x4ef4ff, weaponId = 'rifle', y0 = 1.18, y1 = 1.18) {
     const dx = x1 - x0;
+    const dy = y1 - y0;
     const dz = z1 - z0;
-    const len = Math.hypot(dx, dz);
+    const len = Math.hypot(dx, dy, dz);
     if (len < 0.05) return;
 
+    const isSniper = weaponId === 'sniper';
+    const isShotgun = weaponId === 'shotgun';
+    const thick = isSniper ? 2.6 : isShotgun ? 1.35 : 1.05;
+
     const mat = new THREE.MeshBasicMaterial({
-      color,
+      color: isSniper ? 0x8ef9ff : color,
       transparent: true,
-      opacity: 0.92,
+      opacity: isSniper ? 0.98 : 0.92,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
 
     const mesh = new THREE.Mesh(this.tracerGeo, mat);
-    mesh.position.set((x0 + x1) * 0.5, 1.05, (z0 + z1) * 0.5);
-    mesh.rotation.y = -Math.atan2(dz, dx);
-    mesh.scale.set(len, 1, 1);
+    mesh.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+    const dir3 = new THREE.Vector3(dx / len, dy / len, dz / len);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir3);
+    mesh.scale.set(len, thick, thick);
     this.scene.add(mesh);
 
     this.effects.push({
@@ -2571,14 +2812,98 @@ export class WorldRenderer {
       mesh,
       material: mat,
       age: 0,
-      duration: 0.095,
-      baseLen: len
+      duration: isSniper ? 0.24 : isShotgun ? 0.115 : 0.095,
+      baseLen: len,
+      baseThick: thick
     });
+
+    // Ion Operator lingering electric-cyan plasma sparks crackling along true 3D railgun beam path!
+    if (isSniper && len > 2.5) {
+      const steps = Math.min(6, Math.floor(len / 4.0));
+      for (let i = 1; i <= steps; i++) {
+        const frac = i / (steps + 1);
+        const sx = x0 + dx * frac + (Math.random() - 0.5) * 0.22;
+        const sy = y0 + dy * frac + (Math.random() - 0.5) * 0.18;
+        const sz = z0 + dz * frac + (Math.random() - 0.5) * 0.22;
+        const sMat = new THREE.MeshBasicMaterial({
+          color: 0x4ef4ff,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const sMesh = new THREE.Mesh(this.sparkGeo, sMat);
+        sMesh.position.set(sx, sy, sz);
+        sMesh.rotation.set(Math.random(), Math.random() * Math.PI, Math.random());
+        this.scene.add(sMesh);
+        this.effects.push({
+          type: 'spark',
+          mesh: sMesh,
+          material: sMat,
+          vx: (Math.random() - 0.5) * 1.4,
+          vy: 0.4 + Math.random() * 1.1,
+          vz: (Math.random() - 0.5) * 1.4,
+          age: 0,
+          duration: 0.26 + Math.random() * 0.14
+        });
+      }
+    }
   }
 
-  spawnMuzzleFlash(x, z, angle) {
+  spawnIonAirburst(x, z, y = 1.18) {
+    // Valorant Ion Bucky Right-Click Airburst detonation: crisp cyan shockwave ring + triangular energy shards!
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x56f6ff,
+      transparent: true,
+      opacity: 0.94,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const ringMesh = new THREE.Mesh(this.effectRingGeo, ringMat);
+    ringMesh.position.set(x, y, z);
+    ringMesh.scale.set(0.25, 1, 0.25);
+    this.scene.add(ringMesh);
+    this.effects.push({
+      type: 'ring',
+      mesh: ringMesh,
+      material: ringMat,
+      age: 0,
+      duration: 0.26,
+      maxRadius: 1.85
+    });
+
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.random() * 0.25;
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0xb8fcff : 0x22e8ff,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const mesh = new THREE.Mesh(this.sparkGeo, mat);
+      mesh.position.set(x, y, z);
+      mesh.rotation.y = -a;
+      this.scene.add(mesh);
+      const spd = 4.6 + Math.random() * 3.2;
+      this.effects.push({
+        type: 'spark',
+        mesh,
+        material: mat,
+        vx: Math.cos(a) * spd,
+        vy: 0.8 + Math.random() * 1.6,
+        vz: Math.sin(a) * spd,
+        age: 0,
+        duration: 0.24
+      });
+    }
+  }
+
+  spawnMuzzleFlash(x, z, angle, weaponId = 'rifle', y = 1.18) {
+    const isIon = weaponId !== 'pistol';
     const mat = new THREE.MeshBasicMaterial({
-      color: 0xfff0a6,
+      color: isIon ? 0x74f2ff : 0xfff0a6,
       transparent: true,
       opacity: 0.95,
       blending: THREE.AdditiveBlending,
@@ -2586,27 +2911,28 @@ export class WorldRenderer {
     });
 
     const mesh = new THREE.Mesh(this.flashGeo, mat);
-    mesh.position.set(x, 1.04, z);
+    mesh.position.set(x, y, z);
     mesh.rotation.y = -(angle || 0);
-    const s = 0.85 + Math.random() * 0.45;
+    const s = (weaponId === 'sniper' ? 1.55 : weaponId === 'shotgun' ? 1.3 : 0.9) + Math.random() * 0.35;
     mesh.scale.set(s, s, s);
     this.scene.add(mesh);
 
-    // Pulse reusable muzzle point light
-    this.muzzleLight.position.set(x, 1.25, z);
-    this.muzzleLight.intensity = 4.2;
+    // Pulse reusable muzzle point light in crisp Ion cyan!
+    this.muzzleLight.color.setHex(isIon ? 0x4ef4ff : 0xffd27a);
+    this.muzzleLight.position.set(x, y + 0.18, z);
+    this.muzzleLight.intensity = weaponId === 'sniper' ? 6.2 : 4.4;
 
     this.effects.push({
       type: 'flash',
       mesh,
       material: mat,
       age: 0,
-      duration: 0.055,
+      duration: weaponId === 'sniper' ? 0.08 : 0.055,
       baseScale: s
     });
   }
 
-  spawnHitSparks(x, z, color = 0xffaa44) {
+  spawnHitSparks(x, z, color = 0xffaa44, y = 1.12) {
     const count = 7;
     for (let i = 0; i < count; i++) {
       const mat = new THREE.MeshBasicMaterial({
@@ -2617,7 +2943,7 @@ export class WorldRenderer {
         depthWrite: false
       });
       const mesh = new THREE.Mesh(this.sparkGeo, mat);
-      mesh.position.set(x, 0.96, z);
+      mesh.position.set(x, y, z);
 
       const a = Math.random() * Math.PI * 2;
       const spd = 2.8 + Math.random() * 5.2;
@@ -2900,25 +3226,26 @@ export class WorldRenderer {
       mats.push(fieldMat, rimMat);
       zone._visuals = { field, rim, mats, geos };
     } else if (zone.type === 'recon') {
-      // Cyan sonar beacon dart
+      // Cyan sonar beacon dart — sticks right on the aimed WALL height or FLOOR!
+      const mountY = Math.max(0.38, zone.y || 0.38);
       const dartGeo = new THREE.ConeGeometry(0.18, 0.75, 8);
       const dartMat = new THREE.MeshStandardMaterial({
         color: 0x06b6d4,
         emissive: 0x22d3ee,
-        emissiveIntensity: 0.9
+        emissiveIntensity: 1.15
       });
       const dart = new THREE.Mesh(dartGeo, dartMat);
-      dart.position.y = 0.38;
+      dart.position.y = mountY;
       group.add(dart);
 
       const rimMat = new THREE.MeshBasicMaterial({
         color: 0x22d3ee,
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.72,
         depthWrite: false
       });
       const rim = new THREE.Mesh(this.effectRingGeo, rimMat);
-      rim.position.y = 0.12;
+      rim.position.y = Math.max(0.12, (zone.y || 0.12));
       rim.scale.set(1.2, 1, 1.2);
       group.add(rim);
 
@@ -3230,8 +3557,8 @@ export class WorldRenderer {
       const t = Math.min(1, fx.age / fx.duration);
 
       if (fx.type === 'tracer') {
-        fx.material.opacity = (1 - t) * 0.92;
-        const thickness = 1 - t * 0.65;
+        fx.material.opacity = (1 - t) * 0.94;
+        const thickness = (fx.baseThick || 1) * (1 - t * 0.62);
         fx.mesh.scale.set(fx.baseLen, thickness, thickness);
       } else if (fx.type === 'flash') {
         fx.material.opacity = (1 - t) * 0.95;
@@ -3275,6 +3602,8 @@ export class WorldRenderer {
   }
 
   updateCamera(targetX, targetZ, lookOffsetX = 0, lookOffsetZ = 0, dt = 0.016) {
+    if (this.fpsViewRoot) this.fpsViewRoot.visible = false;
+    if (this.skyDome) this.skyDome.visible = false;
     const step = Math.min(Math.max(dt || 0, 0), 0.1);
     const alpha = 1 - Math.exp(-8.5 * step);
 
@@ -3304,8 +3633,257 @@ export class WorldRenderer {
     this.camera.lookAt(this.camFocus.x + sx * 0.35, 0, this.camFocus.z + sz * 0.35);
   }
 
+  updateFPSCamera(viewer, opts = {}, dt = 0.016) {
+    if (!viewer) return;
+    const step = Math.min(Math.max(dt || 0, 0), 0.1);
+
+    if (this.visionConeGroup) this.visionConeGroup.visible = false;
+    if (this.skyDome) {
+      this.skyDome.visible = true;
+      this.skyDome.position.set(viewer.x, 0, viewer.z);
+    }
+
+    const weaponId = opts.weaponId || 'pistol';
+    const skinColor = opts.skinColor || 0x3a4354;
+    // Ion Bucky Shotgun uses Right-Click for Airburst, never FOV zoom ADS
+    const isAds = Boolean(opts.ads) && weaponId !== 'shotgun';
+    const isSniperScoped = isAds && weaponId === 'sniper';
+    const isReloading = Boolean(opts.reloading);
+    const speed = Math.hypot(viewer.vx || 0, viewer.vz || 0);
+    this._fpsTime += step;
+
+    // Smooth walk head-bob & weapon sway
+    const targetBob = speed > 0.6 && viewer.alive ? Math.min(1, speed / 6.6) : 0;
+    this._fpsBobAmp += (targetBob - this._fpsBobAmp) * Math.min(1, step * 10);
+    if (this._fpsBobAmp > 0.01) {
+      this._fpsBobPhase += step * (8.5 + this._fpsBobAmp * 2.5);
+    }
+
+    // Weapon-tuned recoil recovery (snappy for Rifle, heavy dramatic recovery for Shotgun/Sniper)
+    const decayZ = weaponId === 'rifle' ? 18 : weaponId === 'sniper' ? 9.5 : 13;
+    const decayP = weaponId === 'rifle' ? 16 : weaponId === 'sniper' ? 8.5 : 11.5;
+    this._fpsRecoilZ *= Math.exp(-decayZ * step);
+    this._fpsRecoilPitch *= Math.exp(-decayP * step);
+    if (this._fpsRecoilZ < 0.0005) this._fpsRecoilZ = 0;
+    if (this._fpsRecoilPitch < 0.0005) this._fpsRecoilPitch = 0;
+
+    // Decay Ion core flare + pump/bolt mechanical timers
+    this._fpsCoreFlare *= Math.exp(-9.5 * step);
+    if (this._fpsPumpTime > 0) this._fpsPumpTime = Math.max(0, this._fpsPumpTime - step);
+    if (this._fpsBoltTime > 0) this._fpsBoltTime = Math.max(0, this._fpsBoltTime - step);
+
+    // Camera shake decay
+    let shakePitch = 0;
+    let shakeYaw = 0;
+    if (this.shakeIntensity > 0.002) {
+      shakePitch = (Math.random() * 2 - 1) * this.shakeIntensity * 0.035;
+      shakeYaw = (Math.random() * 2 - 1) * this.shakeIntensity * 0.035;
+      this.shakeIntensity *= Math.exp(-10 * step);
+      if (this.shakeIntensity < 0.003) this.shakeIntensity = 0;
+    }
+
+    // Smooth ADS FOV zoom
+    const aspect = this.camera.aspect || 1.7;
+    const baseFov = aspect < 0.85 ? 86 : 78;
+    const targetFov = isSniperScoped ? 32 : isAds ? baseFov - 16 : baseFov;
+    this._fpsCurrentFov += (targetFov - this._fpsCurrentFov) * Math.min(1, step * 14);
+    if (Math.abs(this.camera.fov - this._fpsCurrentFov) > 0.05) {
+      this.camera.fov = this._fpsCurrentFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Eye position (slightly forward so body/helmet never blocks view)
+    const eyeY = 1.66 + Math.sin(this._fpsBobPhase * 2) * 0.035 * this._fpsBobAmp * (isAds ? 0.25 : 1);
+    const fwdX = Math.cos(viewer.angle);
+    const fwdZ = Math.sin(viewer.angle);
+    this.camera.position.set(viewer.x + fwdX * 0.14, eyeY, viewer.z + fwdZ * 0.14);
+
+    // Map SIGHTBREACH world angle (+X = 0, +Z = +PI/2) to Three.js camera YXZ Euler
+    const pitch = Number.isFinite(opts.pitch) ? opts.pitch : 0;
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.y = -Math.PI * 0.5 - viewer.angle + shakeYaw;
+    this.camera.rotation.x = Math.max(-0.72, Math.min(0.72, pitch + this._fpsRecoilPitch + shakePitch));
+    this.camera.rotation.z = Math.cos(this._fpsBobPhase) * 0.007 * this._fpsBobAmp * (isAds ? 0.2 : 1);
+
+    // Update 3D first-person weapon viewmodel
+    if (this.fpsViewRoot) {
+      this.fpsViewRoot.visible = Boolean(viewer.alive && !isSniperScoped);
+      this._rebuildFPSWeaponMesh(weaponId, skinColor);
+
+      const adsTarget = isAds ? 1 : 0;
+      this._fpsAdsBlend += (adsTarget - this._fpsAdsBlend) * Math.min(1, step * 14);
+
+      const reloadTarget = isReloading ? 1 : 0;
+      this._fpsReloadBlend += (reloadTarget - this._fpsReloadBlend) * Math.min(1, step * 10);
+
+      const bobX = Math.cos(this._fpsBobPhase) * 0.015 * this._fpsBobAmp * (1 - this._fpsAdsBlend * 0.72);
+      const bobY = Math.abs(Math.sin(this._fpsBobPhase)) * -0.014 * this._fpsBobAmp * (1 - this._fpsAdsBlend * 0.72);
+
+      const [restX, restY, restZ] = this._fpsRestPos || [0.22, -0.21, -0.44];
+      const [adsX, adsY, adsZ] = this._fpsAdsPos || [0.0, -0.115, -0.33];
+
+      let gx = restX + (adsX - restX) * this._fpsAdsBlend + bobX;
+      let gy = restY + (adsY - restY) * this._fpsAdsBlend + bobY;
+      let gz = restZ + (adsZ - restZ) * this._fpsAdsBlend + this._fpsRecoilZ;
+
+      let rotX = this._fpsRecoilPitch * (weaponId === 'sniper' ? 2.6 : weaponId === 'shotgun' ? 2.35 : 1.75);
+      let rotY = 0;
+      let rotZ = 0;
+
+      // 1. ION BUCKY SHOTGUN: ~42 deg counter-clockwise pump-rack roll + left-hand forend rack!
+      let pumpSlideOffset = 0;
+      if (weaponId === 'shotgun' && this._fpsPumpTime > 0 && !isReloading) {
+        const pNorm = 1 - this._fpsPumpTime / 0.62; // 0 -> 1
+        // Starts rolling right after initial kick (0.12 -> 0.95)
+        const rollEnv = pNorm < 0.14 ? 0 : Math.sin(Math.min(1, (pNorm - 0.14) / 0.86) * Math.PI);
+        rotZ += rollEnv * 0.72; // ~41 deg counter-clockwise roll revealing 3 cyan shell pods!
+        rotX += rollEnv * 0.12;
+        gx -= rollEnv * 0.032;
+        gy += rollEnv * 0.018;
+        // Left hand + pump slide rack back then forward along rail
+        if (pNorm > 0.24 && pNorm < 0.84) {
+          const slidePhase = (pNorm - 0.24) / 0.6;
+          pumpSlideOffset = Math.sin(slidePhase * Math.PI) * 0.088;
+        }
+      }
+
+      // 2. ION OPERATOR SNIPER: heavy counter-clockwise flash kick + right-hand bolt-action pull!
+      let boltPull = 0;
+      let showBoltHand = false;
+      if (weaponId === 'sniper' && this._fpsBoltTime > 0 && !isReloading) {
+        const bNorm = 1 - this._fpsBoltTime / 0.84; // 0 -> 1
+        // Initial kick flashes core counter-clockwise
+        const kickRoll = bNorm < 0.28 ? Math.sin((bNorm / 0.28) * Math.PI) * 0.24 : 0;
+        rotZ += kickRoll;
+        // Bolt cycle phase (0.28 -> 0.94): rifle dips slightly forward-left while right hand racks bolt!
+        if (bNorm >= 0.26 && bNorm <= 0.96) {
+          showBoltHand = true;
+          const bPhase = (bNorm - 0.26) / 0.7;
+          const dipEnv = Math.sin(bPhase * Math.PI);
+          rotX -= dipEnv * 0.14;
+          rotY += dipEnv * 0.16;
+          rotZ -= dipEnv * 0.14;
+          gx -= dipEnv * 0.035;
+          gy -= dipEnv * 0.015;
+          boltPull = Math.sin(bPhase * Math.PI);
+        }
+      }
+
+      // 3. WEAPON-SPECIFIC ION RELOAD MOTIONS!
+      const rl = this._fpsReloadBlend;
+      if (rl > 0.005) {
+        if (weaponId === 'shotgun') {
+          // Steep diagonal shell-loading tilt (barrel high left, stock low right, revealing flank pods!)
+          gx -= rl * 0.08;
+          gy += rl * 0.02;
+          rotX += rl * 0.34;
+          rotY += rl * 0.42;
+          rotZ += rl * 0.64;
+        } else if (weaponId === 'sniper') {
+          // Ion Operator upward pitch (~28 deg) exposing triangular energy chamber
+          gy -= rl * 0.03;
+          rotX += rl * 0.48;
+          rotY += rl * 0.22;
+          rotZ += rl * 0.26;
+        } else {
+          // Ion Phantom sleek right/up tilt while left hand sweeps across top energy core
+          gy -= rl * 0.05;
+          rotX += rl * 0.24;
+          rotY -= rl * 0.24;
+          rotZ -= rl * 0.32;
+        }
+      }
+
+      this.fpsGunPivot.position.set(gx, gy, gz);
+      this.fpsGunPivot.rotation.set(rotX, rotY, rotZ);
+
+      // Animate internal 3D Ion weapon parts (spinning geodesic core, shotgun pump slide, sniper bolt & hand!)
+      const parts = this._fpsAnimParts;
+      if (parts) {
+        if (parts.energyCore) {
+          const spinSpeed = 1.6 + this._fpsCoreFlare * 10 + rl * 7.5;
+          parts.energyCore.rotation.y += step * spinSpeed;
+          parts.energyCore.rotation.x += step * spinSpeed * 0.65;
+          const coreScale = 1 + this._fpsCoreFlare * 0.45 + rl * (0.28 + Math.sin(this._fpsTime * 16) * 0.12);
+          parts.energyCore.scale.setScalar(coreScale);
+        }
+        if (parts.pumpSlide) {
+          parts.pumpSlide.position.z = pumpSlideOffset;
+        }
+        if (parts.leftArmGroup) {
+          if (weaponId === 'shotgun') {
+            parts.leftArmGroup.position.set(0, 0, pumpSlideOffset);
+          } else if (weaponId === 'rifle' && rl > 0.01) {
+            // Left hand sweeps up across top energy chamber during Ion Phantom reload!
+            parts.leftArmGroup.position.set(rl * 0.05, rl * 0.085, rl * 0.06);
+          } else if (weaponId === 'sniper' && rl > 0.01) {
+            // Left hand detaches downward beneath core window during Ion Operator reload!
+            parts.leftArmGroup.position.set(-rl * 0.04, -rl * 0.09, rl * 0.03);
+          } else {
+            parts.leftArmGroup.position.set(0, 0, 0);
+          }
+        }
+        if (parts.boltLever) {
+          parts.boltLever.position.z = -0.095 + boltPull * 0.082;
+          parts.boltLever.rotation.z = boltPull * 0.55;
+        }
+        if (parts.rightArmGroup) {
+          if (weaponId === 'sniper' && showBoltHand) {
+            // Smoothly lift the ACTUAL right trigger hand off the pistol grip up to the bolt lever, pull back, and return!
+            const reachEnv = Math.sin(Math.min(1, boltPull * 1.35) * Math.PI * 0.5);
+            parts.rightArmGroup.position.set(
+              reachEnv * 0.058,
+              reachEnv * 0.092,
+              -reachEnv * 0.14 + boltPull * 0.082
+            );
+            parts.rightArmGroup.rotation.set(reachEnv * 0.24, -reachEnv * 0.18, -reachEnv * 0.22);
+          } else if (weaponId === 'shotgun' && rl > 0.01) {
+            // Right hand feeds shells cleanly into the underside loading channel during Ion Bucky reload!
+            const feedOsc = Math.sin(this._fpsTime * 10) * 0.5 + 0.5;
+            parts.rightArmGroup.position.set(
+              -rl * 0.015,
+              rl * (0.025 + feedOsc * 0.03),
+              -rl * (0.04 + feedOsc * 0.04)
+            );
+            parts.rightArmGroup.rotation.set(rl * 0.18, 0, rl * 0.14);
+          } else {
+            parts.rightArmGroup.position.set(0, 0, 0);
+            parts.rightArmGroup.rotation.set(0, 0, 0);
+          }
+        }
+        if (parts.triggerFinger) {
+          // Crisp index finger squeeze onto trigger on every shot!
+          const pullAmt = Math.min(1, this._fpsCoreFlare * 1.4);
+          parts.triggerFinger.position.z = -0.012 + pullAmt * 0.014;
+          parts.triggerFinger.rotation.y = pullAmt * 0.28;
+        }
+      }
+
+      // Dynamic Ion cyan bounce light washing over the white ceramic gun on every shot!
+      if (this.vmCyanLight) {
+        this.vmCyanLight.intensity = 0.48 + this._fpsCoreFlare * 3.8 + rl * 1.1;
+      }
+
+      if (this._fpsMuzzleTimer > 0) {
+        this._fpsMuzzleTimer -= step;
+        if (this.fpsMuzzleFlash) {
+          this.fpsMuzzleFlash.visible = true;
+          this.fpsMuzzleFlash.rotation.z = Math.random() * Math.PI * 2;
+        }
+      } else if (this.fpsMuzzleFlash) {
+        this.fpsMuzzleFlash.visible = false;
+      }
+    }
+  }
+
   updateMenuOrbit(elapsedSec = 0) {
     this.visionConeGroup.visible = false;
+    if (this.fpsViewRoot) this.fpsViewRoot.visible = false;
+    if (this.skyDome) this.skyDome.visible = false;
+    if (Math.abs(this.camera.fov - 44) > 0.5) {
+      this.camera.fov = 44;
+      this.camera.updateProjectionMatrix();
+    }
     const angle = elapsedSec * 0.16;
     const radiusX = 27;
     const radiusZ = 21;
@@ -3350,8 +3928,14 @@ export class WorldRenderer {
     const height = Math.max(1, Math.round(vv?.height || window.innerHeight || 1));
     const aspect = width / height;
 
-    // Adaptive framing for portrait phones (e.g. S24 Ultra 412x915) & ultra-wide mobile landscape
-    if (aspect < 0.85) {
+    if (this.cameraMode === 'fps') {
+      const baseFov = aspect < 0.85 ? 86 : 78;
+      this._fpsTargetFov = baseFov;
+      this._fpsCurrentFov = baseFov;
+      this.camera.fov = baseFov;
+      this.camScale = 1.0;
+    } else if (aspect < 0.85) {
+      // Adaptive framing for portrait phones (e.g. S24 Ultra 412x915) & ultra-wide mobile landscape
       const t = Math.max(0, Math.min(1, (0.85 - aspect) / 0.42));
       this.camera.fov = 44 + t * 14; // up to 58 deg on 20:9 portrait so horizontal view stays wide
       this.camScale = 1.04 + t * 0.22;

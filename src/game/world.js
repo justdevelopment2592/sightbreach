@@ -402,6 +402,40 @@ export class WorldRenderer {
     // Spark particle (elongated along +X travel direction)
     this.sparkGeo = this._trackGeo(new THREE.BoxGeometry(0.15, 0.065, 0.065));
 
+    // Shared 3D Blood droplet sphere + flat organic splatter decal texture
+    this.bloodDropGeo = this._trackGeo(new THREE.SphereGeometry(0.068, 7, 6));
+    const bloodDecalGeo = new THREE.PlaneGeometry(1.15, 1.15);
+    bloodDecalGeo.rotateX(-Math.PI / 2);
+    this.bloodDecalGeo = this._trackGeo(bloodDecalGeo);
+
+    const bCanvas = document.createElement('canvas');
+    bCanvas.width = 128;
+    bCanvas.height = 128;
+    const bctx = bCanvas.getContext('2d');
+    bctx.clearRect(0, 0, 128, 128);
+    // Organic jagged crimson blood splatter core + satellite drops
+    const blobs = [
+      [64, 64, 30, 'rgba(138, 12, 22, 0.92)'],
+      [54, 58, 22, 'rgba(165, 16, 28, 0.88)'],
+      [76, 70, 18, 'rgba(120, 10, 18, 0.9)'],
+      [42, 74, 12, 'rgba(148, 14, 24, 0.85)'],
+      [88, 52, 10, 'rgba(155, 16, 26, 0.82)'],
+      [62, 34, 9, 'rgba(140, 12, 22, 0.8)'],
+      [96, 82, 7, 'rgba(160, 18, 30, 0.78)'],
+      [34, 46, 6, 'rgba(150, 14, 24, 0.78)'],
+      [78, 98, 6, 'rgba(135, 12, 22, 0.75)'],
+      [26, 82, 4, 'rgba(155, 16, 26, 0.7)'],
+      [104, 64, 5, 'rgba(145, 12, 22, 0.72)']
+    ];
+    for (const [bx, by, br, col] of blobs) {
+      bctx.fillStyle = col;
+      bctx.beginPath();
+      bctx.arc(bx, by, br, 0, Math.PI * 2);
+      bctx.fill();
+    }
+    this.bloodDecalTex = this._trackTex(new THREE.CanvasTexture(bCanvas));
+    this.bloodDecalTex.colorSpace = THREE.SRGBColorSpace;
+
     // Sound / shockwave ground ring (lies flat in XZ)
     const ringGeo = new THREE.RingGeometry(0.78, 1.0, 32);
     ringGeo.rotateX(-Math.PI / 2);
@@ -1780,6 +1814,76 @@ export class WorldRenderer {
       ringMesh.add(pointer);
     }
 
+    // Valorant-style Red Enemy Highlight Aura (shown dynamically ONLY on live enemies!)
+    const enemyAuraGroup = new THREE.Group();
+    enemyAuraGroup.visible = false;
+    group.add(enemyAuraGroup);
+
+    // 1. Soft crimson radial silhouette aura sprite hugging the character torso & head
+    if (!this._enemyAuraTex) {
+      const ac = document.createElement('canvas');
+      ac.width = 128;
+      ac.height = 192;
+      const actx = ac.getContext('2d');
+      const g = actx.createRadialGradient(64, 96, 14, 64, 96, 62);
+      g.addColorStop(0.0, 'rgba(255, 36, 64, 0.34)');
+      g.addColorStop(0.45, 'rgba(255, 32, 58, 0.42)');
+      g.addColorStop(0.74, 'rgba(239, 28, 52, 0.24)');
+      g.addColorStop(1.0, 'rgba(220, 20, 44, 0.0)');
+      actx.fillStyle = g;
+      actx.fillRect(0, 0, 128, 192);
+      this._enemyAuraTex = this._trackTex(new THREE.CanvasTexture(ac));
+      this._enemyAuraTex.colorSpace = THREE.SRGBColorSpace;
+    }
+    const auraSpriteMat = this._trackMat(
+      new THREE.SpriteMaterial({
+        map: this._enemyAuraTex,
+        color: 0xff2a46,
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    const auraSprite = new THREE.Sprite(auraSpriteMat);
+    auraSprite.position.set(0, 1.15, 0);
+    auraSprite.scale.set(1.75, 2.5, 1);
+    enemyAuraGroup.add(auraSprite);
+
+    // 2. Crisp BackSide red rim-outline capsule shell around operator silhouette (Valorant outline feel!)
+    const auraShellMat = this._trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xff2442,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.BackSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    const auraShell = new THREE.Mesh(
+      this._trackGeo(new THREE.CapsuleGeometry(0.58, 0.92, 6, 12)),
+      auraShellMat
+    );
+    auraShell.position.set(0, 1.06, 0);
+    enemyAuraGroup.add(auraShell);
+
+    // 3. Outer glowing crimson ground halo ring under feet
+    const auraHaloMat = this._trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xff2644,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    const auraHalo = new THREE.Mesh(this.effectRingGeo, auraHaloMat);
+    auraHalo.position.y = 0.055;
+    auraHalo.scale.set(0.92, 1, 0.92);
+    enemyAuraGroup.add(auraHalo);
+
     // Operator body group (local forward = +X, up = +Y, right = +Z)
     // Sculpted 3D articulated miniature tactical soldier matching angled top-down combat stance
     const bodyGroup = new THREE.Group();
@@ -2310,6 +2414,10 @@ export class WorldRenderer {
     actor.visuals = {
       bodyGroup,
       ringMesh,
+      ringMat,
+      enemyAuraGroup,
+      auraSpriteMat,
+      auraHalo,
       gunMesh: gunGroup,
       gunGroup,
       gunBody,
@@ -2416,10 +2524,44 @@ export class WorldRenderer {
     actor.mesh.visible = Boolean(visible);
 
     const alive = actor.alive !== false && (actor.hp === undefined || actor.hp > 0);
+    const isEnemy = Boolean(actor._isEnemy);
 
     if (alive) {
       v.bodyGroup.rotation.set(0, 0, 0);
       v.ringMesh.visible = true;
+
+      // Dynamic team-relative ring & Valorant Red Enemy Highlight Aura!
+      if (v.ringMat) {
+        const targetRingHex = actor.isPlayer ? 0x22f5c8 : isEnemy ? 0xff2442 : 0x38bdf8;
+        if (v._lastRingHex !== targetRingHex) {
+          v._lastRingHex = targetRingHex;
+          v.ringMat.color.setHex(targetRingHex);
+          v.ringMat.opacity = isEnemy ? 0.94 : actor.isPlayer ? 0.92 : 0.78;
+        }
+      }
+      if (v.enemyAuraGroup) {
+        v.enemyAuraGroup.visible = isEnemy;
+        if (isEnemy) {
+          const pulse = 0.84 + 0.16 * Math.sin(performance.now() * 0.0065 + (actor.slotIndex || 0));
+          if (v.auraSpriteMat) v.auraSpriteMat.opacity = 0.78 * pulse;
+          if (v.auraHalo) {
+            const hs = 0.88 + pulse * 0.12;
+            v.auraHalo.scale.set(hs, 1, hs);
+          }
+        }
+      }
+      if (v._lastEnemyRim !== isEnemy) {
+        v._lastEnemyRim = isEnemy;
+        for (const mat of v.bodyMaterials) {
+          if (isEnemy) {
+            mat.emissive = new THREE.Color(0x7a0d1c);
+            mat.emissiveIntensity = 0.48;
+          } else {
+            mat.emissive = new THREE.Color(0x000000);
+            mat.emissiveIntensity = 0;
+          }
+        }
+      }
 
       const bs = v.baseScale || { x: 1.18, y: 1.18, z: 1.18 };
       const isDashing = Boolean(actor.dashState && actor.dashState.active);
@@ -2518,7 +2660,7 @@ export class WorldRenderer {
       if (showHp) {
         const maxHp = actor.maxHp || 100;
         const hpVal = Math.max(0, Math.min(maxHp, Math.round(actor.hp ?? maxHp)));
-        const armorVal = Math.max(0, Math.min(100, Math.round(actor.armor ?? 0)));
+        const armorVal = Math.max(0, Math.min(150, Math.round(actor.armor ?? 0)));
         const reloading = Boolean(actor.reloading);
         const statusTag =
           actor._coreAction
@@ -2533,14 +2675,15 @@ export class WorldRenderer {
                     ? 'RLD'
                     : '';
         const roleTag = AGENT_ROLES[actor.agentRole]?.shortTag || '';
-        const gaugeKey = `${hpVal}|${armorVal}|${statusTag}|${roleTag}|${actor.name || ''}`;
+        const gaugeKey = `${hpVal}|${armorVal}|${statusTag}|${roleTag}|${actor.name || ''}|${isEnemy ? 1 : 0}`;
         if (v.lastGaugeKey !== gaugeKey) {
           v.lastGaugeKey = gaugeKey;
-          this._drawActorGauge(v, actor, hpVal, maxHp, armorVal, statusTag, roleTag);
+          this._drawActorGauge(v, actor, hpVal, maxHp, armorVal, statusTag, roleTag, isEnemy);
         }
       }
     } else {
-      // Fallen 3D soldier lying flat on the ground, dimmed, ring & HP bar hidden
+      // Fallen 3D soldier lying flat on the ground, dimmed, ring, aura & HP bar hidden
+      if (v.enemyAuraGroup) v.enemyAuraGroup.visible = false;
       v.bodyGroup.scale.set(1.18, 1.18, 1.18);
       v.bodyGroup.rotation.set(0, 0, Math.PI * 0.48);
       v.bodyGroup.position.y = 0.24;
@@ -2566,7 +2709,7 @@ export class WorldRenderer {
     }
   }
 
-  _drawActorGauge(v, actor, hpVal, maxHp, armorVal, statusTag, roleTag) {
+  _drawActorGauge(v, actor, hpVal, maxHp, armorVal, statusTag, roleTag, isEnemy = false) {
     const ctx = v.hpCtx;
     const w = v.hpCanvas.width;
     const h = v.hpCanvas.height;
@@ -2575,10 +2718,18 @@ export class WorldRenderer {
     const isPlayer = Boolean(actor.isPlayer);
     const isCT = (actor.team || '').toUpperCase() === 'CT';
     const roleDef = AGENT_ROLES[actor.agentRole];
-    const nameColor = isPlayer ? '#22d3ee' : isCT ? '#60a5fa' : '#fb923c';
+    const nameColor = isPlayer ? '#22d3ee' : isEnemy ? '#ff4d5e' : '#60a5fa';
     const ratio = Math.max(0, Math.min(1, hpVal / maxHp));
-    const hpColor =
-      ratio > 0.6 ? '#2ee68a' : ratio > 0.3 ? '#f5b82e' : '#ff4757';
+    // Enemy HP bar is ALWAYS vibrant crimson-red; allies use friendly emerald/gold/critical red!
+    const hpColor = isEnemy
+      ? ratio > 0.35
+        ? '#ff2e44'
+        : '#ff5266'
+      : ratio > 0.6
+        ? '#2ee68a'
+        : ratio > 0.3
+          ? '#f5b82e'
+          : '#ff4757';
 
     // Nameplate + Role Tag + Status + numeric HP header
     const baseName = actor.name || (isPlayer ? 'YOU' : isCT ? 'VG' : 'PH');
@@ -2626,11 +2777,13 @@ export class WorldRenderer {
       ctx.fillRect(barX + Math.round((barW * t) / 4), barY, 2, barH);
     }
 
-    // Crisp outer border
+    // Crisp outer border (glowing red for enemies!)
     ctx.strokeStyle = isPlayer
-      ? 'rgba(34, 211, 238, 0.8)'
-      : 'rgba(226, 232, 240, 0.45)';
-    ctx.lineWidth = 2;
+      ? 'rgba(34, 211, 238, 0.85)'
+      : isEnemy
+        ? 'rgba(255, 56, 76, 0.92)'
+        : 'rgba(96, 165, 250, 0.65)';
+    ctx.lineWidth = isEnemy ? 2.5 : 2;
     ctx.strokeRect(barX - 1, barY - 1, barW + 2, barH + 2);
 
     // Thin Armor gauge directly beneath HP bar when armor > 0
@@ -2640,7 +2793,7 @@ export class WorldRenderer {
       ctx.fillStyle = 'rgba(10, 14, 20, 0.85)';
       ctx.fillRect(barX - 1, arY - 1, barW + 2, arH + 2);
       ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(barX, arY, Math.round(barW * (armorVal / 100)), arH);
+      ctx.fillRect(barX, arY, Math.round(barW * (armorVal / 150)), arH);
     }
 
     v.hpTex.needsUpdate = true;
@@ -2929,6 +3082,91 @@ export class WorldRenderer {
       age: 0,
       duration: weaponId === 'sniper' ? 0.08 : 0.055,
       baseScale: s
+    });
+  }
+
+  spawnBloodSplatter(x, z, y = 1.22, dirX = 0, dirZ = 0, isHeadshot = false) {
+    // 1. Instant dark-crimson blood mist cloud right at the wound (clearly readable in 3D FPS!)
+    const mistMat = new THREE.MeshBasicMaterial({
+      color: isHeadshot ? 0xdc1428 : 0x9e1120,
+      transparent: true,
+      opacity: isHeadshot ? 0.88 : 0.78,
+      depthWrite: false
+    });
+    const mistMesh = new THREE.Mesh(this.blastSphereGeo, mistMat);
+    mistMesh.position.set(x, y, z);
+    const mistBase = isHeadshot ? 0.34 : 0.24;
+    mistMesh.scale.set(mistBase, mistBase, mistBase);
+    this.scene.add(mistMesh);
+    this.effects.push({
+      type: 'bloodMist',
+      mesh: mistMesh,
+      material: mistMat,
+      age: 0,
+      duration: 0.24,
+      baseScale: mistBase
+    });
+
+    // 2. Directional 3D crimson blood droplets bursting outward & falling with gravity
+    const dropCount = isHeadshot ? 14 : 9;
+    const baseAngle = dirX || dirZ ? Math.atan2(dirZ, dirX) : Math.random() * Math.PI * 2;
+    for (let i = 0; i < dropCount; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 3 === 0 ? 0xdc142c : i % 2 === 0 ? 0x9b0d1b : 0x6f0812,
+        transparent: true,
+        opacity: 0.96,
+        depthWrite: false
+      });
+      const mesh = new THREE.Mesh(this.bloodDropGeo, mat);
+      const s = (isHeadshot ? 1.05 : 0.82) * (0.55 + Math.random() * 0.85);
+      mesh.scale.set(s * 1.25, s * 0.85, s * 0.85);
+      mesh.position.set(
+        x + (Math.random() - 0.5) * 0.14,
+        y + (Math.random() - 0.5) * 0.14,
+        z + (Math.random() - 0.5) * 0.14
+      );
+      this.scene.add(mesh);
+
+      const spread = (Math.random() - 0.5) * 1.55;
+      const a = baseAngle + spread;
+      const spd = (isHeadshot ? 3.2 : 2.3) + Math.random() * 3.8;
+      this.effects.push({
+        type: 'bloodDrop',
+        mesh,
+        material: mat,
+        vx: Math.cos(a) * spd,
+        vy: (isHeadshot ? 1.8 : 0.9) + Math.random() * 2.4,
+        vz: Math.sin(a) * spd,
+        baseScale: s,
+        age: 0,
+        duration: 0.36 + Math.random() * 0.22
+      });
+    }
+
+    // 3. Organic crimson splatter decal on the ground beneath/behind the hit enemy
+    const decalMat = new THREE.MeshBasicMaterial({
+      map: this.bloodDecalTex,
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false
+    });
+    const decal = new THREE.Mesh(this.bloodDecalGeo, decalMat);
+    const push = 0.28 + Math.random() * 0.45;
+    decal.position.set(
+      x + (dirX || 0) * push + (Math.random() - 0.5) * 0.25,
+      0.042 + Math.random() * 0.006,
+      z + (dirZ || 0) * push + (Math.random() - 0.5) * 0.25
+    );
+    decal.rotation.y = Math.random() * Math.PI * 2;
+    const dScale = (isHeadshot ? 1.15 : 0.78) + Math.random() * 0.42;
+    decal.scale.set(dScale, 1, dScale);
+    this.scene.add(decal);
+    this.effects.push({
+      type: 'bloodDecal',
+      mesh: decal,
+      material: decalMat,
+      age: 0,
+      duration: 8.5
     });
   }
 
@@ -3591,6 +3829,26 @@ export class WorldRenderer {
         fx.mesh.scale.set(s, 0.05, s);
         fx.mesh.position.y += step * 0.45;
         fx.material.opacity = (1 - t) * 0.46;
+      } else if (fx.type === 'bloodMist') {
+        const s = (fx.baseScale || 0.24) * (1 + t * 1.9);
+        fx.mesh.scale.set(s, s, s);
+        fx.material.opacity = (1 - t) * 0.78;
+      } else if (fx.type === 'bloodDrop') {
+        fx.vy -= 15 * step;
+        fx.mesh.position.x += fx.vx * step;
+        fx.mesh.position.y = Math.max(0.05, fx.mesh.position.y + fx.vy * step);
+        fx.mesh.position.z += fx.vz * step;
+        if (fx.mesh.position.y <= 0.055) {
+          fx.vx *= 0.6;
+          fx.vz *= 0.6;
+          fx.vy = 0;
+        }
+        fx.material.opacity = Math.max(0, 1 - t * 0.9);
+        const s = (fx.baseScale || 0.85) * Math.max(0.25, 1 - t * 0.55);
+        fx.mesh.scale.set(s * 1.2, s * 0.8, s * 0.8);
+      } else if (fx.type === 'bloodDecal') {
+        // Stay crisp for most of lifetime, then fade smoothly over final 2 seconds
+        fx.material.opacity = t > 0.75 ? ((1 - t) / 0.25) * 0.86 : 0.86;
       }
 
       if (fx.age >= fx.duration) {

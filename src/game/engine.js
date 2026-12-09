@@ -142,6 +142,9 @@ export class StrikeOpsEngine {
     this.crosshairEl = document.getElementById('tactical-crosshair');
     this.fpsCrosshairEl = document.getElementById('fps-crosshair');
     this.sniperScopeEl = document.getElementById('sniper-scope');
+    this.damageVignetteEl = document.getElementById('damage-vignette');
+    this._damageFlashAlpha = 0;
+    this._damageHitDir = '';
     this.pointerLocked = false;
     this.mouse = {
       clientX: window.innerWidth * 0.5,
@@ -792,7 +795,7 @@ export class StrikeOpsEngine {
 
     // 2. Always buy Kevlar + Helmet Armor if remaining cash is enough
     const armorPrice = UTILITY_ITEMS.find((u) => u.id === 'armor')?.price ?? 850;
-    if (preset.armor && p.armor < 100 && p.cash >= armorPrice) {
+    if (preset.armor && p.armor < 150 && p.cash >= armorPrice) {
       const res = this.buyUtility('armor');
       if (res.ok) bought.push('KEVLAR');
     }
@@ -952,14 +955,14 @@ export class StrikeOpsEngine {
     if (!item) return { ok: false, message: 'Unknown utility item' };
 
     if (item.id === 'armor') {
-      if (p.armor >= 100) {
-        return { ok: false, message: 'Armor already at 100%' };
+      if (p.armor >= 150) {
+        return { ok: false, message: 'Armor already at 150' };
       }
       if (p.cash < item.price) {
         return { ok: false, message: 'Not enough cash' };
       }
       p.cash -= item.price;
-      p.armor = 100;
+      p.armor = 150;
       if (p.isPlayer) this.sound?.playReload();
       return { ok: true, message: 'Kevlar + Helmet equipped' };
     }
@@ -1083,6 +1086,8 @@ export class StrikeOpsEngine {
     this.bomb = this._createFreshBombState();
     this.world?.setBombPlanted(false, 0, 0, 0);
     this._updateFlashOverlay(0);
+    this._damageFlashAlpha = 0;
+    this._updateDamageOverlay(0);
   }
 
   _createMatchActors() {
@@ -1247,6 +1252,8 @@ export class StrikeOpsEngine {
     this.hud?.setActionPrompt(false, '', 0);
     this.hud?.hideKillBanner?.();
     this._updateFlashOverlay(0);
+    this._damageFlashAlpha = 0;
+    this._updateDamageOverlay(0);
 
     // Reset all actors at spawns
     for (let i = 0; i < this.actors.length; i++) {
@@ -1492,6 +1499,7 @@ export class StrikeOpsEngine {
     this._updateTacticalZones(dt);
     this._updateTurrets(dt);
     this._updateFlashOverlay(this.player?.alive ? this.player.blindTimer : 0);
+    this._updateDamageOverlay(dt);
 
     // Auto-close buy menu if buy window expired
     if (this.hud?.isBuyMenuOpen() && !this._canPlayerBuy()) {
@@ -2227,7 +2235,10 @@ export class StrikeOpsEngine {
           true
         );
         if (impactInPOV) {
-          this.world?.spawnHitSparks(endX, endZ, isHeadshot ? 0xfbbf24 : 0x4ef4ff, endY);
+          this.world?.spawnBloodSplatter(endX, endZ, endY, dirX, dirZ, isHeadshot);
+          if (isHeadshot) {
+            this.world?.spawnHitSparks(endX, endZ, 0xfbbf24, endY);
+          }
         }
       } else if (hitTurret) {
         hitAnyEnemy = true;
@@ -2260,7 +2271,7 @@ export class StrikeOpsEngine {
         muzzleZ,
         actor.angle,
         burstRange,
-        34,
+        24,
         0x74f2ff,
         true,
         0,
@@ -2367,7 +2378,7 @@ export class StrikeOpsEngine {
 
     let hpDamage = rawDamage;
     if (useArmor && target.armor > 0) {
-      const absorbed = Math.min(target.armor, rawDamage * 0.45);
+      const absorbed = Math.min(target.armor, rawDamage * 0.6);
       target.armor = Math.max(0, Math.round(target.armor - absorbed));
       hpDamage = Math.max(1, rawDamage - absorbed);
     }
@@ -2376,6 +2387,7 @@ export class StrikeOpsEngine {
 
     if (target.isPlayer) {
       this.world?.addScreenShake(0.18);
+      this._triggerDamageIndicator(hpDamage, attacker);
     }
 
     if (target.hp <= 0) {
@@ -2959,7 +2971,7 @@ export class StrikeOpsEngine {
         const ally = this.actors[i];
         if (!ally.alive || ally.team !== actor.team) continue;
         if (Math.hypot(ally.x - actor.x, ally.z - actor.z) <= zone.radius) {
-          ally.armor = Math.min(100, ally.armor + 30);
+          ally.armor = Math.min(150, ally.armor + 45);
         }
       }
       this.sound?.playChime(true);
@@ -3090,6 +3102,66 @@ export class StrikeOpsEngine {
         this.phase === 'MATCH_END' ||
         this._isPointInViewerPOV(viewer, tur.x, tur.z);
       this.world?.syncTurret(tur, turVisible);
+    }
+  }
+
+  _triggerDamageIndicator(dmgAmount = 20, attacker = null) {
+    const boost = Math.min(0.45, Math.max(0.18, (Number(dmgAmount) || 20) / 55));
+    this._damageFlashAlpha = Math.min(1.0, Math.max(this._damageFlashAlpha || 0, 0.58) + boost);
+
+    let dirClass = '';
+    const p = this.player;
+    if (p && attacker && typeof attacker.x === 'number' && typeof attacker.z === 'number') {
+      const angToAttacker = Math.atan2(attacker.z - p.z, attacker.x - p.x);
+      const rel = normalizeAngle(angToAttacker - (p.angle || 0));
+      if (Math.abs(rel) < Math.PI * 0.28) {
+        dirClass = 'hit-front';
+      } else if (Math.abs(rel) > Math.PI * 0.72) {
+        dirClass = 'hit-back';
+      } else if (rel < 0) {
+        dirClass = 'hit-left';
+      } else {
+        dirClass = 'hit-right';
+      }
+    }
+    this._damageHitDir = dirClass;
+  }
+
+  _updateDamageOverlay(dt = 0.016) {
+    const el = this.damageVignetteEl || document.getElementById('damage-vignette');
+    if (!el) return;
+
+    if (this._damageFlashAlpha > 0) {
+      this._damageFlashAlpha *= Math.exp(-5.0 * Math.max(0, dt || 0));
+      if (this._damageFlashAlpha < 0.015) {
+        this._damageFlashAlpha = 0;
+        this._damageHitDir = '';
+      }
+    }
+
+    // Subtle pulsing low-HP crimson warning border when critically wounded (< 30 HP)
+    let lowHpAlpha = 0;
+    if (
+      this.player &&
+      this.player.alive &&
+      (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED') &&
+      this.player.hp <= 30
+    ) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsedSec * 5.8);
+      lowHpAlpha = 0.22 + pulse * 0.16;
+    }
+
+    const finalAlpha = Math.min(1, Math.max(this._damageFlashAlpha || 0, lowHpAlpha));
+    el.classList.remove('hit-left', 'hit-right', 'hit-front', 'hit-back');
+    if (finalAlpha > 0.015) {
+      if (this._damageFlashAlpha > 0.08 && this._damageHitDir) {
+        el.classList.add(this._damageHitDir);
+      }
+      el.style.opacity = finalAlpha.toFixed(3);
+      el.classList.remove('hidden');
+    } else {
+      el.style.opacity = '0';
+      el.classList.add('hidden');
     }
   }
 
@@ -3599,6 +3671,9 @@ export class StrikeOpsEngine {
       if (this.cameraMode === 'fps' && viewer && actor.id === viewer.id) {
         visible = false;
       }
+
+      // Mark team-relative hostile flag so enemies get Red HP bar + Valorant Red Highlight Aura!
+      actor._isEnemy = actor.team !== this.playerTeam;
 
       // Tag active core arming/disarming state so 3D overhead nameplate displays it cleanly!
       actor._coreAction =
@@ -4262,7 +4337,11 @@ export class StrikeOpsEngine {
 
         const wasAlive = actor.alive;
         actor.alive = Boolean(sa.al);
+        const prevHp = actor.hp;
         actor.hp = sa.hp;
+        if (actor.isPlayer && typeof prevHp === 'number' && sa.hp < prevHp) {
+          this._triggerDamageIndicator(prevHp - sa.hp, null);
+        }
         actor.armor = sa.ar;
         actor.cash = sa.ca;
         actor.kills = sa.k;
@@ -4420,7 +4499,10 @@ export class StrikeOpsEngine {
           for (const [ex, ez, hitType] of ev.rays) {
             if (shooterInPOV || (viewer && this._isPointInViewerPOV(viewer, ex, ez))) {
               this.world?.spawnTracer(mx, mz, ex, ez, def.tracerColor, def.id, my, 1.18);
-              if (hitType === 1) this.world?.spawnHitSparks(ex, ez, 0x4ef4ff, 1.18);
+              if (hitType === 1) {
+                const ang = ev.ang || 0;
+                this.world?.spawnBloodSplatter(ex, ez, 1.22, Math.cos(ang), Math.sin(ang), false);
+              }
               else if (hitType === 2) this.world?.spawnHitSparks(ex, ez, 0x34d399, 0.9);
               else if (hitType === 3) this.world?.spawnHitSparks(ex, ez, 0x6ef7ff, 1.18);
             }
@@ -4643,6 +4725,7 @@ export class StrikeOpsEngine {
     this._updateSoundPings(dt);
     this._updatePlayerActionPrompt();
     this._updateFlashOverlay(p?.alive ? p.blindTimer : 0);
+    this._updateDamageOverlay(dt);
     if (this.hud?.isBuyMenuOpen() && !this._canPlayerBuy()) {
       this.hud.closeBuyMenu();
     }

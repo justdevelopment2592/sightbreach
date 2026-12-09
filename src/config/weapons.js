@@ -5,7 +5,7 @@ export const WEAPONS = {
     slot: 'secondary',
     category: 'Sidearm',
     price: 0,
-    damage: 24,
+    damage: 17,
     fireRate: 0.24,
     spread: 0.068,
     magSize: 12,
@@ -28,7 +28,7 @@ export const WEAPONS = {
     slot: 'primary',
     category: 'SMG',
     price: 1250,
-    damage: 19,
+    damage: 13,
     fireRate: 0.095,
     spread: 0.135,
     magSize: 30,
@@ -51,7 +51,7 @@ export const WEAPONS = {
     slot: 'primary',
     category: 'Shotgun',
     price: 1400,
-    damage: 22,
+    damage: 15,
     fireRate: 0.92,
     spread: 0.21,
     magSize: 5,
@@ -69,8 +69,8 @@ export const WEAPONS = {
     airburstDist: 7.5,
     airburstPellets: 6,
     airburstSpread: 0.165,
-    airburstDamage: 18,
-    desc: 'Ion pump shotgun. Wide close blast (176 max) + Right-Click 7.5m Airburst.'
+    airburstDamage: 13,
+    desc: 'Ion pump shotgun. Wide close blast (120 max) + Right-Click 7.5m Airburst.'
   },
   rifle: {
     id: 'rifle',
@@ -78,7 +78,7 @@ export const WEAPONS = {
     slot: 'primary',
     category: 'Carbine',
     price: 2700,
-    damage: 34,
+    damage: 23,
     fireRate: 0.12,
     spread: 0.038,
     magSize: 30,
@@ -101,7 +101,7 @@ export const WEAPONS = {
     slot: 'primary',
     category: 'Sniper',
     price: 4200,
-    damage: 105,
+    damage: 78,
     fireRate: 1.25,
     spread: 0.004,
     magSize: 5,
@@ -116,7 +116,7 @@ export const WEAPONS = {
     tracerColor: 0x74f2ff,
     barrelLength: 1.15,
     soundType: 'sniper',
-    desc: 'Extreme long-range railgun sniper. Pinpoint one-shot elimination.'
+    desc: 'Extreme long-range railgun sniper. Pinpoint headshot elimination.'
   }
 };
 
@@ -126,7 +126,7 @@ export const UTILITY_ITEMS = [
     name: 'KEVLAR + HELM',
     category: 'Gear',
     price: 850,
-    desc: 'Restores 100 Armor (absorbs 45% bullet damage).'
+    desc: 'Restores 150 Armor (absorbs 60% bullet damage).'
   },
   {
     id: 'grenade',

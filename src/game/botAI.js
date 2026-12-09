@@ -129,9 +129,9 @@ export function botBuyGear(bot) {
     }
   }
 
-  if (bot.armor < 65 && bot.cash >= 850) {
+  if (bot.armor < 95 && bot.cash >= 850) {
     bot.cash -= 850;
-    bot.armor = 100;
+    bot.armor = 150;
   }
 
   if ((bot.grenades || 0) < 1 && bot.cash >= 400 && Math.random() < 0.72) {

@@ -348,10 +348,10 @@ export class HUDController {
     }
 
     if (snapshot.armor !== undefined) {
-      const armor = Math.max(0, Math.min(100, Math.round(snapshot.armor)));
+      const armor = Math.max(0, Math.min(150, Math.round(snapshot.armor)));
       if (this.armorNumEl) this.armorNumEl.textContent = String(armor);
       if (this.armorBarEl) {
-        this.armorBarEl.style.width = `${armor}%`;
+        this.armorBarEl.style.width = `${Math.round((armor / 150) * 100)}%`;
       }
     }
 
@@ -775,7 +775,7 @@ export class HUDController {
 
     // Utility & Gear items
     for (const item of UTILITY_ITEMS) {
-      const isArmorFull = item.id === 'armor' && (state.armor ?? 0) >= 100;
+      const isArmorFull = item.id === 'armor' && (state.armor ?? 0) >= 150;
       const grenadeCount = state.grenadeCount ?? 0;
       const isMaxGrenade = item.id === 'grenade' && grenadeCount >= 2;
       const isOwned = isArmorFull || isMaxGrenade;
@@ -787,7 +787,7 @@ export class HUDController {
 
       const badgeText =
         item.id === 'armor'
-          ? `CURRENT ${Math.round(state.armor ?? 0)} / 100`
+          ? `CURRENT ${Math.round(state.armor ?? 0)} / 150`
           : `CARRIED ${grenadeCount} / 2`;
 
       card.innerHTML = `
@@ -824,7 +824,7 @@ export class HUDController {
         const ok = Boolean(res?.ok);
         const fallbackPatch =
           item.id === 'armor'
-            ? { cash: Math.max(0, cash - item.price), armor: 100 }
+            ? { cash: Math.max(0, cash - item.price), armor: 150 }
             : { cash: Math.max(0, cash - item.price), grenadeCount: grenadeCount + 1 };
         const nextState = ok ? refreshState(res, fallbackPatch) : refreshState(res, {});
 

@@ -7,10 +7,11 @@ const _loadingWeapons = new Set();
 const _weaponReadyCallbacks = [];
 
 const CUSTOM_GLB_SPECS = {
-  smg: { url: './assets/models/smg.glb', normLen: 0.72 },
-  shotgun: { url: './assets/models/shotgun.glb', normLen: 0.78 },
-  rifle: { url: './assets/models/rifle.glb', normLen: 0.82 },
-  sniper: { url: './assets/models/sniper.glb', normLen: 0.96 }
+  pistol: { url: './assets/models/pistol.glb', normLen: 0.42, rotY: -Math.PI * 0.5 },
+  smg: { url: './assets/models/smg.glb', normLen: 0.72, rotY: Math.PI },
+  shotgun: { url: './assets/models/shotgun.glb', normLen: 0.78, rotY: Math.PI },
+  rifle: { url: './assets/models/rifle.glb', normLen: 0.82, rotY: Math.PI },
+  sniper: { url: './assets/models/sniper.glb', normLen: 0.96, rotY: Math.PI }
 };
 
 export function preloadCustomWeaponModels(onReady) {
@@ -37,11 +38,11 @@ export function preloadCustomWeaponModels(onReady) {
         box.getCenter(center);
         box.getSize(size);
 
-        // Rotate 180 deg around Y so +Z muzzle points cleanly along -Z (camera forward)
+        // Orient each GLB so its barrel muzzle points cleanly along -Z (camera forward)
         const wrapper = new THREE.Group();
         scene.position.set(-center.x, -center.y, -center.z);
         wrapper.add(scene);
-        wrapper.rotation.y = Math.PI;
+        wrapper.rotation.y = spec.rotY ?? Math.PI;
 
         const maxDim = Math.max(size.x, size.y, size.z, 0.001);
         wrapper.scale.setScalar(spec.normLen / maxDim);
@@ -679,15 +680,20 @@ function addTacticalHands(parent, weaponId, mats) {
   // Every weapon gets BOTH sculpted Valorant-Ion gloved hands:
   // Left armored support hand on forend/pump + Right armored trigger hand gripping the pistol grip!
   if (weaponId === 'pistol') {
+    const hasCustomPistol = _loadedWeaponProtos.has('pistol');
     leftArmGroup = buildValorantArmoredGlove(
       hands,
-      new THREE.Vector3(-0.014, -0.048, -0.02),
-      new THREE.Vector3(-0.28, -0.28, 0.26),
+      hasCustomPistol
+        ? new THREE.Vector3(-0.016, -0.072, 0.018)
+        : new THREE.Vector3(-0.014, -0.048, -0.02),
+      new THREE.Vector3(-0.26, -0.28, 0.28),
       mats
     );
     const rh = buildValorantRightTriggerHand(
       hands,
-      new THREE.Vector3(0.0, -0.068, 0.012),
+      hasCustomPistol
+        ? new THREE.Vector3(0.0, -0.078, 0.045)
+        : new THREE.Vector3(0.0, -0.068, 0.012),
       new THREE.Vector3(0.24, -0.27, 0.28),
       mats
     );
@@ -814,9 +820,21 @@ export function buildRealisticGun(weaponId, skinColor = 0x465264, { withHands = 
   };
 
   // =========================================================================
-  // 1. SHORT — K-9 SILENCED (Tactical Suppressed Sidearm)
+  // 1. SHORT — K-9 SILENCED (Custom Imported 3D GLB Pistol with Procedural Fallback)
   // =========================================================================
-  if (weaponId === 'pistol') {
+  if (weaponId === 'pistol' && _loadedWeaponProtos.has('pistol')) {
+    lengthClass = 'SHORT';
+    restPos = [0.21, -0.215, -0.34];
+    adsPos = [0.0, -0.145, -0.36];
+
+    const clone = cloneStyledGlb(_loadedWeaponProtos.get('pistol'), skinColor, withHands);
+    clone.position.set(0, -0.02, -0.06);
+    root.rotation.set(0.015, 0.12, -0.01);
+    if (withHands) root.scale.setScalar(1.15);
+    gun.add(clone);
+
+    muzzleZ = -0.33;
+  } else if (weaponId === 'pistol') {
     lengthClass = 'SHORT';
     restPos = [0.2, -0.21, -0.4];
     adsPos = [0.0, -0.062, -0.3];

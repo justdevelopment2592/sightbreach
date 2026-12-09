@@ -128,8 +128,8 @@ export class SoundEngine {
   playShot(type = 'pistol', volume = 0.35) {
     if (this.muted || !this.ctx || volume <= 0.02) return;
 
-    // Use custom uploaded real Shotgun SFX for BREACHER-12 (SHORT)!
-    if (type === 'shotgun' && this._playSample('shotgun', volume * 1.65, 0.035)) {
+    // Use custom uploaded real Shotgun SFX for BREACHER-12 (SHORT) and K-9 Pistol!
+    if ((type === 'shotgun' || type === 'pistol') && this._playSample('shotgun', volume * (type === 'pistol' ? 1.45 : 1.65), 0.035)) {
       return;
     }
 

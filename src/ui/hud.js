@@ -55,6 +55,13 @@ export class HUDController {
     this.allyDetonateTitleEl = document.getElementById('ally-det-title');
     this.allyDetonatePctEl = document.getElementById('ally-det-pct');
     this.allyDetonateBarEl = document.getElementById('ally-det-bar');
+    this.killBannerEl = document.getElementById('kill-banner');
+    this.killBannerIconEl = document.getElementById('kb-icon');
+    this.killBannerCountEl = document.getElementById('kb-count');
+    this.killBannerTitleEl = document.getElementById('kb-title');
+    this.killBannerSubEl = document.getElementById('kb-sub');
+    this.killBannerPipsEl = document.getElementById('kb-pips');
+    this.killBannerTimer = null;
 
     // Vitals & cash
     this.cashEl = document.getElementById('hud-cash');
@@ -419,6 +426,88 @@ export class HUDController {
         this.bannerTimer = null;
       }, durationMs);
     }
+  }
+
+  showKillBanner({
+    killCount = 1,
+    totalEnemies = 4,
+    isAce = false,
+    isFirstBlood = false,
+    isHeadshot = false,
+    victimName = '',
+    weaponName = ''
+  } = {}) {
+    if (!this.killBannerEl) return;
+    const count = Math.max(1, Number(killCount) || 1);
+    const total = Math.max(count, Number(totalEnemies) || 4);
+
+    let title = 'ELIMINATION';
+    let icon = '✦';
+    let tierClass = 'tier-1';
+    let durationMs = 2100;
+
+    if (isAce) {
+      title = 'ACE!';
+      icon = '♛';
+      tierClass = 'tier-ace';
+      durationMs = 4200;
+    } else if (count >= 4) {
+      title = 'QUADRA KILL';
+      icon = '⚡';
+      tierClass = 'tier-4';
+      durationMs = 2700;
+    } else if (count === 3) {
+      title = 'TRIPLE KILL';
+      icon = '★';
+      tierClass = 'tier-3';
+      durationMs = 2500;
+    } else if (count === 2) {
+      title = 'DOUBLE KILL';
+      icon = '✦';
+      tierClass = 'tier-2';
+      durationMs = 2300;
+    } else if (isFirstBlood) {
+      title = 'FIRST BLOOD';
+      icon = '◆';
+      tierClass = 'tier-1';
+      durationMs = 2300;
+    }
+
+    const hsTag = isHeadshot ? ' • ★ HEADSHOT' : '';
+    const sub = isAce
+      ? `ALL ${total} HOSTILES ELIMINATED • TEAM WIPE${hsTag}`
+      : `${victimName || 'HOSTILE'} • ${weaponName || 'FIREARM'}${hsTag}`;
+
+    this.killBannerEl.classList.remove('hidden', 'tier-1', 'tier-2', 'tier-3', 'tier-4', 'tier-ace');
+    void this.killBannerEl.offsetWidth; // restart crisp pop animation on rapid multi-kills
+    this.killBannerEl.classList.add(tierClass);
+
+    if (this.killBannerIconEl) this.killBannerIconEl.textContent = icon;
+    if (this.killBannerCountEl) this.killBannerCountEl.textContent = isAce ? 'ACE' : `${count}K`;
+    if (this.killBannerTitleEl) this.killBannerTitleEl.textContent = title;
+    if (this.killBannerSubEl) this.killBannerSubEl.textContent = sub;
+    if (this.killBannerPipsEl) {
+      this.killBannerPipsEl.innerHTML = '';
+      for (let i = 0; i < total; i++) {
+        const pip = document.createElement('span');
+        pip.className = i < count ? 'kb-pip filled' : 'kb-pip';
+        this.killBannerPipsEl.appendChild(pip);
+      }
+    }
+
+    if (this.killBannerTimer) clearTimeout(this.killBannerTimer);
+    this.killBannerTimer = setTimeout(() => {
+      this.killBannerEl?.classList.add('hidden');
+      this.killBannerTimer = null;
+    }, durationMs);
+  }
+
+  hideKillBanner() {
+    if (this.killBannerTimer) {
+      clearTimeout(this.killBannerTimer);
+      this.killBannerTimer = null;
+    }
+    this.killBannerEl?.classList.add('hidden');
   }
 
   setAllyCoreAction({ visible = false, mode = 'plant', actorName = 'ALLY', siteId = '', progress01 = 0 } = {}) {

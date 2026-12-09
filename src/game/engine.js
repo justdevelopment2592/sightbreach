@@ -1242,8 +1242,10 @@ export class StrikeOpsEngine {
     this.soundPings = [];
     this.spottedEnemies.clear();
     this.bomb = this._createFreshBombState();
+    this._roundTotalKills = 0;
     this.world?.setBombPlanted(false, 0, 0, 0);
     this.hud?.setActionPrompt(false, '', 0);
+    this.hud?.hideKillBanner?.();
     this._updateFlashOverlay(0);
 
     // Reset all actors at spawns
@@ -2384,10 +2386,36 @@ export class StrikeOpsEngine {
       target.reloading = false;
       target.reloadTimer = 0;
 
+      let isAce = false;
+      let isFirstBlood = false;
+      let totalEnemies = 4;
+      const isHeadshotKill = String(weaponName || '').includes('★HS');
+
       if (attacker && attacker.id !== target.id) {
         attacker.kills += 1;
         attacker.roundKills = (attacker.roundKills || 0) + 1;
+        this._roundTotalKills = (this._roundTotalKills || 0) + 1;
+        isFirstBlood = this._roundTotalKills === 1;
+        totalEnemies = Math.max(
+          1,
+          this.actors.filter((a) => a.team !== attacker.team).length
+        );
+        isAce = attacker.roundKills >= totalEnemies && totalEnemies >= 2;
         attacker.cash = Math.min(MAX_CASH, attacker.cash + killReward);
+
+        // Valorant-style Kill Rate & ACE Banner + ascending kill confirm chime!
+        if (attacker.isPlayer) {
+          this.hud?.showKillBanner?.({
+            killCount: attacker.roundKills,
+            totalEnemies,
+            isAce,
+            isFirstBlood,
+            isHeadshot: isHeadshotKill,
+            victimName: target.name,
+            weaponName: String(weaponName || 'FIREARM').replace(' ★HS', '')
+          });
+          this.sound?.playKillConfirm?.(attacker.roundKills, isAce);
+        }
 
         // Duelist passive: refresh Tailwind Dash charge every 2 kills in a round!
         if (
@@ -2400,7 +2428,7 @@ export class StrikeOpsEngine {
             attacker.skills.q.charges + 1
           );
           attacker.skills.q.cooldown = 0;
-          if (attacker.isPlayer) {
+          if (attacker.isPlayer && !isAce) {
             this.hud?.showBanner('DASH REFRESHED', '2-KILL STRIKER BONUS', 1200);
           }
         }
@@ -2427,11 +2455,17 @@ export class StrikeOpsEngine {
       }
 
       const kf = {
+        killerId: attacker ? attacker.id : null,
         killerName: attacker ? attacker.name : 'CORE',
         killerTeam: attacker ? attacker.team : 'T',
         victimName: target.name,
         victimTeam: target.team,
-        weaponName
+        weaponName,
+        roundKills: attacker ? attacker.roundKills : 0,
+        totalEnemies,
+        isAce,
+        isFirstBlood,
+        isHeadshot: isHeadshotKill
       };
       this.hud?.pushKillFeed(kf);
       if (this.net.enabled && this.net.isHost) {
@@ -4396,6 +4430,18 @@ export class StrikeOpsEngine {
       }
       case 'killfeed': {
         this.hud?.pushKillFeed(ev);
+        if (ev.killerId && this.player && ev.killerId === this.player.id) {
+          this.hud?.showKillBanner?.({
+            killCount: ev.roundKills || 1,
+            totalEnemies: ev.totalEnemies || 4,
+            isAce: Boolean(ev.isAce),
+            isFirstBlood: Boolean(ev.isFirstBlood),
+            isHeadshot: Boolean(ev.isHeadshot),
+            victimName: ev.victimName,
+            weaponName: String(ev.weaponName || 'FIREARM').replace(' ★HS', '')
+          });
+          this.sound?.playKillConfirm?.(ev.roundKills || 1, Boolean(ev.isAce));
+        }
         break;
       }
       case 'explosion': {

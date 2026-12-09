@@ -515,6 +515,69 @@ export class SoundEngine {
     osc.stop(now + 0.095);
   }
 
+  playKillConfirm(killNum = 1, isAce = false) {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    if (isAce) {
+      // Dramatic Valorant Ion-style ACE fanfare (sub impact + radiant ascending chord!)
+      const sub = this.ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(140, now);
+      sub.frequency.exponentialRampToValueAtTime(42, now + 0.55);
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(0.32, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+      sub.connect(sg);
+      sg.connect(this.ctx.destination);
+      sub.start(now);
+      sub.stop(now + 0.62);
+
+      const fanfare = [587.33, 739.99, 880.0, 1174.66]; // D5 -> F#5 -> A5 -> D6 radiant major fanfare
+      fanfare.forEach((freq, i) => {
+        const t = now + i * 0.085;
+        const osc = this.ctx.createOscillator();
+        osc.type = i === fanfare.length - 1 ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(freq, t);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.22, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.001, t + (i === fanfare.length - 1 ? 0.85 : 0.35));
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.9);
+      });
+      return;
+    }
+
+    // Ascending per-kill resonant ion confirm pitch (1K -> 2K -> 3K -> 4K)
+    const ladder = [587.33, 739.99, 880.0, 987.77, 1174.66];
+    const baseFreq = ladder[Math.min(ladder.length - 1, Math.max(0, (killNum || 1) - 1))];
+    const oscA = this.ctx.createOscillator();
+    oscA.type = 'triangle';
+    oscA.frequency.setValueAtTime(baseFreq, now);
+    oscA.frequency.exponentialRampToValueAtTime(baseFreq * 1.25, now + 0.08);
+    const gA = this.ctx.createGain();
+    gA.gain.setValueAtTime(0.2, now);
+    gA.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    oscA.connect(gA);
+    gA.connect(this.ctx.destination);
+    oscA.start(now);
+    oscA.stop(now + 0.3);
+
+    const oscB = this.ctx.createOscillator();
+    oscB.type = 'sine';
+    oscB.frequency.setValueAtTime(baseFreq * 1.5, now + 0.03);
+    const gB = this.ctx.createGain();
+    gB.gain.setValueAtTime(0.14, now + 0.03);
+    gB.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    oscB.connect(gB);
+    gB.connect(this.ctx.destination);
+    oscB.start(now + 0.03);
+    oscB.stop(now + 0.34);
+  }
+
   playChime(win = true) {
     if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;

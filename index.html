@@ -94,6 +94,53 @@
       </div>
 
       <!-- Center Banners / Bomb Progress / Prompts -->
+      <div id="kda-scoreboard" class="kda-scoreboard hidden">
+        <div class="kda-card">
+          <div class="kda-header">
+            <div class="kda-team-head ct">
+              <span class="kda-side-pill ct">VG</span>
+              <span class="kda-team-name">VANGUARD</span>
+              <strong id="kda-score-ct" class="kda-team-score">0</strong>
+            </div>
+            <div class="kda-mid-meta">
+              <div id="kda-round-label" class="kda-round-label">FROSTVALE // ROUND 1</div>
+              <div class="kda-hint">HOLD [TAB] • TAP SCORE TO CLOSE</div>
+            </div>
+            <div class="kda-team-head t">
+              <strong id="kda-score-t" class="kda-team-score">0</strong>
+              <span class="kda-team-name">PHANTOM</span>
+              <span class="kda-side-pill t">PH</span>
+            </div>
+          </div>
+
+          <div class="kda-sections">
+            <div class="kda-table-wrap ct">
+              <div class="kda-col-head">
+                <span class="col-op">VANGUARD OPERATORS</span>
+                <span class="col-wep">LOADOUT</span>
+                <span class="col-num">K</span>
+                <span class="col-num">D</span>
+                <span class="col-num">A</span>
+                <span class="col-cash">CREDITS</span>
+              </div>
+              <div id="kda-rows-ct" class="kda-rows"></div>
+            </div>
+
+            <div class="kda-table-wrap t">
+              <div class="kda-col-head">
+                <span class="col-op">PHANTOM OPERATORS</span>
+                <span class="col-wep">LOADOUT</span>
+                <span class="col-num">K</span>
+                <span class="col-num">D</span>
+                <span class="col-num">A</span>
+                <span class="col-cash">CREDITS</span>
+              </div>
+              <div id="kda-rows-t" class="kda-rows"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div id="center-banner" class="center-banner hidden">
         <div id="banner-title" class="banner-title">ROUND 1</div>
         <div id="banner-sub" class="banner-sub">ELIMINATE HOSTILES OR PLANT BOMB</div>
@@ -355,6 +402,7 @@
           <div class="ctrl-row"><kbd>B / F</kbd><span>Buy Menu / Run Auto-Buy</span></div>
           <div class="ctrl-row"><kbd>Z X T C V</kbd><span>Squad AI Strategy Orders</span></div>
           <div class="ctrl-row"><kbd>4</kbd><span>Hold to Plant / Disarm Core</span></div>
+          <div class="ctrl-row"><kbd>TAB</kbd><span>Hold for KDA Scoreboard</span></div>
           <div class="ctrl-row"><kbd>ESC</kbd><span>Release Cursor / Menu</span></div>
         </div>
       </section>

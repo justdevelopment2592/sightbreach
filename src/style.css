@@ -5560,3 +5560,639 @@ body.fps-mode .touch-ads-btn.active {
     height: 44px;
   }
 }
+
+/* ==========================================================================
+   TAB KDA Scoreboard Overlay (Valorant-Style Per-Player K / D / A Window)
+   ========================================================================== */
+.scoreboard {
+  pointer-events: auto !important;
+  cursor: pointer;
+}
+
+.kda-scoreboard {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(6, 10, 18, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  z-index: 62;
+  pointer-events: none;
+  animation: kdaFadeIn 0.12s ease-out;
+}
+
+.kda-scoreboard.interactive {
+  pointer-events: auto;
+}
+
+@keyframes kdaFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.kda-card {
+  width: min(760px, 95vw);
+  max-height: 84vh;
+  overflow-y: auto;
+  background: linear-gradient(180deg, rgba(13, 19, 30, 0.94) 0%, rgba(9, 13, 22, 0.96) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-top: 2px solid #ff4655;
+  border-radius: 10px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  padding: 14px 16px 16px;
+  color: #f8fafc;
+}
+
+.kda-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.kda-team-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.kda-side-pill {
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.kda-side-pill.ct {
+  background: rgba(34, 211, 238, 0.2);
+  border: 1px solid rgba(34, 211, 238, 0.65);
+  color: #67e8f9;
+}
+
+.kda-side-pill.t {
+  background: rgba(255, 70, 85, 0.22);
+  border: 1px solid rgba(255, 70, 85, 0.65);
+  color: #fda4af;
+}
+
+.kda-team-name {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #e2e8f0;
+}
+
+.kda-team-score {
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.kda-team-head.ct .kda-team-score {
+  color: #38bdf8;
+}
+
+.kda-team-head.t .kda-team-score {
+  color: #ff4655;
+}
+
+.kda-mid-meta {
+  text-align: center;
+}
+
+.kda-round-label {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #f1f5f9;
+}
+
+.kda-hint {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.kda-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kda-table-wrap {
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 23, 38, 0.52);
+}
+
+.kda-table-wrap.ct {
+  border-left: 3px solid #38bdf8;
+}
+
+.kda-table-wrap.t {
+  border-left: 3px solid #ff4655;
+}
+
+.kda-col-head,
+.kda-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 1.8fr) minmax(110px, 1.1fr) 44px 44px 44px 76px;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+}
+
+.kda-col-head {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #94a3b8;
+  background: rgba(8, 12, 20, 0.7);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.kda-col-head .col-num,
+.kda-col-head .col-cash {
+  text-align: center;
+}
+
+.kda-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.kda-row {
+  font-size: 13px;
+  font-weight: 700;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+  transition: background 0.12s ease;
+}
+
+.kda-row:last-child {
+  border-bottom: none;
+}
+
+.kda-row.is-self {
+  background: linear-gradient(90deg, rgba(34, 245, 200, 0.16) 0%, rgba(56, 189, 248, 0.07) 100%);
+  box-shadow: inset 0 0 0 1px rgba(34, 245, 200, 0.42);
+}
+
+.kda-row.is-dead {
+  opacity: 0.56;
+}
+
+.kda-op-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kda-role-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.kda-op-name {
+  color: #f8fafc;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kda-badge {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.kda-badge.you {
+  background: rgba(34, 245, 200, 0.22);
+  color: #5eead4;
+  border: 1px solid rgba(34, 245, 200, 0.55);
+}
+
+.kda-badge.role {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.kda-badge.dead {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+.kda-wep-cell {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kda-num-cell {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.kda-num-cell.kills {
+  color: #ffffff;
+}
+
+.kda-num-cell.deaths {
+  color: #fda4af;
+}
+
+.kda-num-cell.assists {
+  color: #7dd3fc;
+}
+
+.kda-cash-cell {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: #86efac;
+}
+
+@media (max-width: 680px) {
+  .kda-card {
+    padding: 10px 10px 12px;
+  }
+  .kda-team-name {
+    display: none;
+  }
+  .kda-col-head,
+  .kda-row {
+    grid-template-columns: minmax(118px, 1.7fr) minmax(72px, 1fr) 30px 30px 30px 52px;
+    gap: 4px;
+    padding: 6px 8px;
+  }
+  .kda-row {
+    font-size: 11.5px;
+  }
+  .kda-badge.role {
+    display: none;
+  }
+  .kda-num-cell {
+    font-size: 12px;
+  }
+  .kda-cash-cell {
+    font-size: 10.5px;
+  }
+}
+
+/* ==========================================================================
+   iPad / Tablet & Pro Touch FPS HUD Layout
+   - Zero overlap: Weapon Panel moves cleanly to bottom-center
+   - BIG FIRE button (with drag-to-aim look movement!)
+   - Circular Q & E Skill buttons arced right next to FIRE
+   - Larger Left Move Joystick & high-contrast GUN/FRAG/SPIKE/RLD/JUMP buttons
+   ========================================================================== */
+body.touch-mode .weapon-panel {
+  left: max(240px, calc(240px + env(safe-area-inset-left, 0px)));
+  right: auto;
+  transform: none;
+  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  z-index: 19;
+}
+
+/* Circular Skills hugging the left arc of the FIRE button on all touch devices */
+body.touch-mode .ability-dock {
+  left: auto;
+  transform: none;
+  right: max(154px, calc(154px + env(safe-area-inset-right, 0px)));
+  bottom: calc(36px + env(safe-area-inset-bottom, 0px));
+  z-index: 22;
+}
+
+body.touch-mode .ability-dock .agent-badge {
+  display: none;
+}
+
+body.touch-mode .ability-dock .ability-row {
+  gap: 12px;
+  align-items: flex-end;
+}
+
+body.touch-mode .ability-card {
+  width: 74px;
+  height: 74px;
+  min-width: 74px;
+  padding: 6px;
+  border-radius: 50%;
+  background: rgba(9, 14, 24, 0.9);
+  border: 2px solid rgba(56, 189, 248, 0.72);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6), inset 0 0 14px rgba(56, 189, 248, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Subtle ergonomic thumb arc: Q sits slightly higher than E around the FIRE button */
+body.touch-mode #btn-skill-q.ability-card {
+  transform: translateY(-22px);
+}
+
+body.touch-mode .ability-card:active {
+  transform: scale(0.92);
+}
+
+body.touch-mode #btn-skill-q.ability-card:active {
+  transform: translateY(-22px) scale(0.92);
+}
+
+body.touch-mode .ability-card .ability-key {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 9px;
+  padding: 0 4px;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 4px;
+  line-height: 1.2;
+}
+
+body.touch-mode .ability-card .pixel-skill-icon {
+  width: 28px;
+  height: 28px;
+  margin-top: 6px;
+}
+
+body.touch-mode .ability-card .ability-name {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+body.touch-mode .ability-card .charge-pips {
+  margin-top: 1px;
+}
+
+body.touch-mode .ability-card .ability-cd {
+  border-radius: 50%;
+  font-size: 16px;
+}
+
+/* BIG iPad / Tablet Left Movement Joystick */
+body.touch-mode .joystick-zone.left {
+  left: max(28px, env(safe-area-inset-left, 0px));
+  bottom: calc(134px + env(safe-area-inset-bottom, 0px));
+  width: 176px;
+  height: 176px;
+  z-index: 20;
+}
+
+body.touch-mode .joystick-zone.left .joystick-base {
+  width: 146px;
+  height: 146px;
+  border-width: 2.5px;
+  border-color: rgba(148, 163, 184, 0.55);
+  background: rgba(10, 15, 25, 0.52);
+}
+
+body.touch-mode .joystick-zone.left .joystick-knob {
+  width: 64px;
+  height: 64px;
+  border-width: 2px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), 0 0 14px rgba(56, 189, 248, 0.35);
+}
+
+/* BIG iPad / Tablet Right-Thumb FIRE Button (with drag-to-aim!) */
+body.touch-mode.fps-mode .touch-fire-btn {
+  right: max(28px, env(safe-area-inset-right, 0px));
+  bottom: calc(32px + env(safe-area-inset-bottom, 0px));
+  width: 112px;
+  height: 112px;
+  font-size: 20px;
+  letter-spacing: 0.14em;
+  border-width: 3px;
+  box-shadow: 0 10px 30px rgba(255, 70, 85, 0.58), inset 0 0 20px rgba(255, 255, 255, 0.18);
+  z-index: 22;
+}
+
+/* BIG ADS Scope Circle directly above FIRE */
+body.touch-mode.fps-mode .touch-ads-btn {
+  right: max(50px, calc(50px + env(safe-area-inset-right, 0px)));
+  bottom: calc(160px + env(safe-area-inset-bottom, 0px));
+  width: 66px;
+  height: 66px;
+  font-size: 14px;
+  border-width: 2px;
+  background: rgba(9, 14, 24, 0.9);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  z-index: 22;
+}
+
+/* BIG High-Contrast Action Buttons (GUN, FRAG, SPIKE, RLD, JUMP) cleanly above ADS & Skills */
+body.touch-mode .touch-action-cluster {
+  right: max(26px, env(safe-area-inset-right, 0px));
+  bottom: calc(242px + env(safe-area-inset-bottom, 0px));
+  gap: 10px;
+  z-index: 22;
+}
+
+body.touch-mode .touch-btn {
+  width: 62px;
+  height: 62px;
+  background: rgba(8, 13, 22, 0.92);
+  border: 2px solid rgba(148, 163, 184, 0.65);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.62);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+}
+
+body.touch-mode .touch-btn-main {
+  font-size: 12px;
+}
+
+body.touch-mode .touch-btn-sub {
+  font-size: 9px;
+  max-width: 52px;
+}
+
+body.touch-mode .touch-btn.accent {
+  background: rgba(54, 34, 6, 0.92);
+  border-color: #facc15;
+  color: #fef08a;
+}
+
+/* Compact Phone Portrait Scaling (keeps big circular feel without crowding small phone widths) */
+@media (max-width: 680px), (pointer: coarse) and (orientation: portrait) and (max-width: 820px) {
+  body.touch-mode .weapon-panel {
+    left: auto;
+    right: max(10px, env(safe-area-inset-right, 0px));
+    transform: none;
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    padding: 5px 8px;
+  }
+  body.touch-mode .joystick-zone.left {
+    left: max(10px, env(safe-area-inset-left, 0px));
+    bottom: calc(108px + env(safe-area-inset-bottom, 0px));
+    width: 140px;
+    height: 140px;
+  }
+  body.touch-mode .joystick-zone.left .joystick-base {
+    width: 118px;
+    height: 118px;
+  }
+  body.touch-mode .joystick-zone.left .joystick-knob {
+    width: 52px;
+    height: 52px;
+  }
+  body.touch-mode.fps-mode .touch-fire-btn {
+    right: max(14px, env(safe-area-inset-right, 0px));
+    bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    width: 86px;
+    height: 86px;
+    font-size: 16px;
+  }
+  body.touch-mode .ability-dock {
+    right: max(110px, calc(110px + env(safe-area-inset-right, 0px)));
+    bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+  body.touch-mode .ability-card {
+    width: 58px;
+    height: 58px;
+    min-width: 58px;
+  }
+  body.touch-mode #btn-skill-q.ability-card {
+    transform: translateY(-16px);
+  }
+  body.touch-mode #btn-skill-q.ability-card:active {
+    transform: translateY(-16px) scale(0.92);
+  }
+  body.touch-mode .ability-card .pixel-skill-icon {
+    width: 22px;
+    height: 22px;
+  }
+  body.touch-mode.fps-mode .touch-ads-btn {
+    right: max(26px, env(safe-area-inset-right, 0px));
+    bottom: calc(194px + env(safe-area-inset-bottom, 0px));
+    width: 52px;
+    height: 52px;
+    font-size: 12px;
+  }
+  body.touch-mode .touch-action-cluster {
+    right: max(10px, env(safe-area-inset-right, 0px));
+    bottom: calc(258px + env(safe-area-inset-bottom, 0px));
+    gap: 6px;
+  }
+  body.touch-mode .touch-btn {
+    width: 48px;
+    height: 48px;
+  }
+  body.touch-mode .touch-btn-main {
+    font-size: 10px;
+  }
+  body.touch-mode .touch-btn-sub {
+    font-size: 8px;
+    max-width: 42px;
+  }
+}
+
+/* Compact Phone Landscape Scaling (e.g. S24 Ultra landscape ~412px height) */
+@media (max-height: 540px) and (orientation: landscape) {
+  body.touch-mode .weapon-panel {
+    left: max(206px, calc(206px + env(safe-area-inset-left, 0px)));
+    right: auto;
+    transform: none;
+    bottom: max(6px, env(safe-area-inset-bottom, 0px));
+    padding: 4px 10px;
+  }
+  body.touch-mode .joystick-zone.left {
+    left: max(18px, env(safe-area-inset-left, 0px));
+    bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    width: 138px;
+    height: 138px;
+  }
+  body.touch-mode .joystick-zone.left .joystick-base {
+    width: 116px;
+    height: 116px;
+  }
+  body.touch-mode .joystick-zone.left .joystick-knob {
+    width: 50px;
+    height: 50px;
+  }
+  body.touch-mode.fps-mode .touch-fire-btn {
+    right: max(18px, env(safe-area-inset-right, 0px));
+    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+    width: 88px;
+    height: 88px;
+    font-size: 16px;
+  }
+  body.touch-mode .ability-dock {
+    right: max(118px, calc(118px + env(safe-area-inset-right, 0px)));
+    bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  }
+  body.touch-mode .ability-card {
+    width: 58px;
+    height: 58px;
+    min-width: 58px;
+  }
+  body.touch-mode #btn-skill-q.ability-card {
+    transform: translateY(-14px);
+  }
+  body.touch-mode #btn-skill-q.ability-card:active {
+    transform: translateY(-14px) scale(0.92);
+  }
+  body.touch-mode .ability-card .pixel-skill-icon {
+    width: 22px;
+    height: 22px;
+  }
+  body.touch-mode.fps-mode .touch-ads-btn {
+    right: max(32px, env(safe-area-inset-right, 0px));
+    bottom: calc(120px + env(safe-area-inset-bottom, 0px));
+    width: 52px;
+    height: 52px;
+    font-size: 12px;
+  }
+  body.touch-mode .touch-action-cluster {
+    right: max(16px, env(safe-area-inset-right, 0px));
+    bottom: calc(184px + env(safe-area-inset-bottom, 0px));
+    gap: 7px;
+  }
+  body.touch-mode .touch-btn {
+    width: 48px;
+    height: 48px;
+  }
+  body.touch-mode .touch-btn-main {
+    font-size: 10px;
+  }
+  body.touch-mode .touch-btn-sub {
+    font-size: 8px;
+    max-width: 42px;
+  }
+}

@@ -45,6 +45,16 @@ export class HUDController {
     this.skillSpaceCdEl = document.getElementById('skill-space-cd');
 
     // Center banner & action prompt
+    this.scoreboardEl = document.querySelector('.scoreboard');
+    this.kdaOverlayEl = document.getElementById('kda-scoreboard');
+    this.kdaScoreCTEl = document.getElementById('kda-score-ct');
+    this.kdaScoreTEl = document.getElementById('kda-score-t');
+    this.kdaRoundLabelEl = document.getElementById('kda-round-label');
+    this.kdaRowsCTEl = document.getElementById('kda-rows-ct');
+    this.kdaRowsTEl = document.getElementById('kda-rows-t');
+    this._kdaOpen = false;
+    this._kdaLastSnapshot = null;
+
     this.bannerEl = document.getElementById('center-banner');
     this.bannerTitleEl = document.getElementById('banner-title');
     this.bannerSubEl = document.getElementById('banner-sub');
@@ -457,6 +467,76 @@ export class HUDController {
               : 'HOLD';
       }
     }
+
+    this._kdaLastSnapshot = snapshot;
+    if (this._kdaOpen) {
+      this._renderKDAScoreboard(snapshot);
+    }
+  }
+
+  setScoreboardVisible(visible, interactive = false) {
+    this._kdaOpen = Boolean(visible);
+    if (!this.kdaOverlayEl) return;
+    this.kdaOverlayEl.classList.toggle('hidden', !this._kdaOpen);
+    this.kdaOverlayEl.classList.toggle('interactive', this._kdaOpen && Boolean(interactive));
+    if (this._kdaOpen && this._kdaLastSnapshot) {
+      this._renderKDAScoreboard(this._kdaLastSnapshot);
+    }
+  }
+
+  toggleScoreboard() {
+    this.setScoreboardVisible(!this._kdaOpen, !this._kdaOpen);
+  }
+
+  _renderKDAScoreboard(snapshot) {
+    if (!snapshot || !this.kdaRowsCTEl || !this.kdaRowsTEl) return;
+    if (this.kdaScoreCTEl) this.kdaScoreCTEl.textContent = String(snapshot.scoreCT ?? 0);
+    if (this.kdaScoreTEl) this.kdaScoreTEl.textContent = String(snapshot.scoreT ?? 0);
+    if (this.kdaRoundLabelEl) {
+      const rn = snapshot.roundNumber || 1;
+      const phase = snapshot.phaseLabel || 'LIVE';
+      this.kdaRoundLabelEl.textContent = `FROSTVALE // ROUND ${rn} • ${phase}`;
+    }
+
+    const players = Array.isArray(snapshot.scoreboardPlayers) ? snapshot.scoreboardPlayers : [];
+    const playerTeam = snapshot.playerTeam || 'CT';
+    const sortPlayers = (list) =>
+      list.slice().sort((a, b) => {
+        if (b.kills !== a.kills) return b.kills - a.kills;
+        if (b.assists !== a.assists) return b.assists - a.assists;
+        return a.deaths - b.deaths;
+      });
+
+    const buildRows = (list) =>
+      sortPlayers(list)
+        .map((pl) => {
+          const roleDef = AGENT_ROLES[pl.agentRole] || AGENT_ROLES.duelist;
+          const isAlly = pl.team === playerTeam;
+          const rowCls = `kda-row${pl.isPlayer ? ' is-self' : ''}${pl.alive ? '' : ' is-dead'}`;
+          const youBadge = pl.isPlayer ? '<span class="kda-badge you">YOU</span>' : '';
+          const deadBadge = !pl.alive ? '<span class="kda-badge dead">DEAD</span>' : '';
+          const roleBadge = `<span class="kda-badge role">${roleDef.codename}</span>`;
+          const creditsText = isAlly ? `$${Number(pl.cash || 0).toLocaleString()}` : '—';
+          const wepText = pl.alive ? pl.weaponName || 'K-9 SILENCED' : 'ELIMINATED';
+          return `
+            <div class="${rowCls}">
+              <div class="kda-op-cell">
+                <span class="kda-role-dot" style="background:${roleDef.colorCss}"></span>
+                <span class="kda-op-name">${pl.name || 'OPERATOR'}</span>
+                ${youBadge}${roleBadge}${deadBadge}
+              </div>
+              <div class="kda-wep-cell">${wepText}</div>
+              <div class="kda-num-cell kills">${pl.kills}</div>
+              <div class="kda-num-cell deaths">${pl.deaths}</div>
+              <div class="kda-num-cell assists">${pl.assists}</div>
+              <div class="kda-cash-cell">${creditsText}</div>
+            </div>
+          `;
+        })
+        .join('');
+
+    this.kdaRowsCTEl.innerHTML = buildRows(players.filter((pl) => pl.team === 'CT'));
+    this.kdaRowsTEl.innerHTML = buildRows(players.filter((pl) => pl.team === 'T'));
   }
 
   showBanner(title, sub = '', durationMs = 2400) {
@@ -1023,6 +1103,15 @@ export class HUDController {
       this.engine?.toggleBuyMenu();
     });
 
+    // Tap top-center scoreboard (mobile/mouse) to toggle KDA window
+    this.scoreboardEl?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleScoreboard();
+    });
+    this.kdaOverlayEl?.addEventListener('click', () => {
+      this.setScoreboardVisible(false);
+    });
+
     // Valorant Ability Dock clicks (works on both desktop & touch!)
     this.btnSkillQ?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -1118,9 +1207,11 @@ export class HUDController {
       });
     }
 
-    // FPS Dedicated FIRE Hold Button
+    // FPS Dedicated FIRE Hold Button (with built-in Drag-to-Aim look control like CODM / Valorant Mobile!)
     if (this.touchFireBtn) {
       let firePointerId = null;
+      let fireLastX = 0;
+      let fireLastY = 0;
       const releaseFire = (e) => {
         if (firePointerId === null) return;
         if (e && e.pointerId !== undefined && e.pointerId !== firePointerId) return;
@@ -1128,13 +1219,34 @@ export class HUDController {
         this.touchFireBtn.classList.remove('pressed');
         this.engine?.setTouchFire?.(false);
       };
+      const preventFireScroll = (e) => {
+        if (e.cancelable) e.preventDefault();
+      };
+      this.touchFireBtn.addEventListener('touchstart', preventFireScroll, { passive: false });
+      this.touchFireBtn.addEventListener('touchmove', preventFireScroll, { passive: false });
       this.touchFireBtn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         e.stopPropagation();
         firePointerId = e.pointerId;
-        this.touchFireBtn.setPointerCapture?.(e.pointerId);
+        fireLastX = e.clientX;
+        fireLastY = e.clientY;
+        try {
+          this.touchFireBtn.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore
+        }
         this.touchFireBtn.classList.add('pressed');
         this.engine?.setTouchFire?.(true);
+      });
+      this.touchFireBtn.addEventListener('pointermove', (e) => {
+        if (firePointerId === null || e.pointerId !== firePointerId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const dx = e.clientX - fireLastX;
+        const dy = e.clientY - fireLastY;
+        fireLastX = e.clientX;
+        fireLastY = e.clientY;
+        this.engine?.applyTouchLook?.(dx, dy);
       });
       this.touchFireBtn.addEventListener('pointerup', releaseFire);
       this.touchFireBtn.addEventListener('pointercancel', releaseFire);

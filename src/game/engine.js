@@ -232,8 +232,13 @@ export class StrikeOpsEngine {
         return;
       }
 
-      if (e.code === 'Space' && this.phase !== 'MENU') {
+      if ((e.code === 'Space' || e.code === 'Tab') && this.phase !== 'MENU') {
         e.preventDefault();
+      }
+
+      if (e.code === 'Tab' && this.phase !== 'MENU' && this.phase !== 'MATCH_END') {
+        this.hud?.setScoreboardVisible?.(true, false);
+        return;
       }
 
       this.sound?.unlock();
@@ -293,6 +298,9 @@ export class StrikeOpsEngine {
 
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
+      if (e.code === 'Tab') {
+        this.hud?.setScoreboardVisible?.(false);
+      }
     });
 
     const clampCursorToCanvas = (x, y) => {
@@ -445,6 +453,7 @@ export class StrikeOpsEngine {
 
     window.addEventListener('blur', () => {
       this.keys.clear();
+      this.hud?.setScoreboardVisible?.(false);
       this.mouse.down = false;
       this.fps.ads = false;
       this.fps.touchFiring = false;
@@ -718,6 +727,7 @@ export class StrikeOpsEngine {
     this.fps.touchFiring = false;
     this.fpsCrosshairEl?.classList.add('hidden');
     this.sniperScopeEl?.classList.add('hidden');
+    this.hud?.setScoreboardVisible?.(false);
     this.interactHeld = false;
     this.keys.clear();
     this.touch.moveX = 0;
@@ -1284,7 +1294,9 @@ export class StrikeOpsEngine {
           cash: STARTING_CASH,
           kills: 0,
           deaths: 0,
+          assists: 0,
           roundKills: 0,
+          _assistMap: new Map(),
           hasBomb: false,
           grenades: 0,
           activeSlot: 'secondary',
@@ -1408,6 +1420,8 @@ export class StrikeOpsEngine {
       actor.stepTimer = 0;
       actor.hasBomb = false;
       actor.roundKills = 0;
+      if (actor._assistMap) actor._assistMap.clear();
+      else actor._assistMap = new Map();
       actor.stimTimer = 0;
       actor.dashBoostTimer = 0;
       actor.dashState = null;
@@ -2520,6 +2534,12 @@ export class StrikeOpsEngine {
 
     target.hp = Math.max(0, Math.round(target.hp - hpDamage));
 
+    // Record opposing-team damage contributor for Assist credit (last 12s window)
+    if (attacker && attacker.id !== target.id && attacker.team !== target.team) {
+      if (!target._assistMap) target._assistMap = new Map();
+      target._assistMap.set(attacker.id, this.elapsedSec);
+    }
+
     if (target.isPlayer) {
       this.world?.addScreenShake(0.18);
       this._triggerDamageIndicator(hpDamage, attacker);
@@ -2532,6 +2552,20 @@ export class StrikeOpsEngine {
       target.vz = 0;
       target.reloading = false;
       target.reloadTimer = 0;
+
+      // Award Assists to teammates who contributed recent damage to this elimination
+      if (target._assistMap && target._assistMap.size > 0) {
+        const killerId = attacker ? attacker.id : null;
+        for (const [assisterId, dmgTime] of target._assistMap.entries()) {
+          if (assisterId === killerId) continue;
+          if (this.elapsedSec - dmgTime > 12.0) continue;
+          const assister = this.actors.find((a) => a.id === assisterId);
+          if (assister && assister.team !== target.team) {
+            assister.assists = (assister.assists || 0) + 1;
+          }
+        }
+        target._assistMap.clear();
+      }
 
       let isAce = false;
       let isFirstBlood = false;
@@ -4292,6 +4326,26 @@ export class StrikeOpsEngine {
     this.hud.updateHUD({
       scoreCT: this.scoreCT,
       scoreT: this.scoreT,
+      roundNumber: this.roundNumber,
+      playerTeam: this.playerTeam,
+      scoreboardPlayers: this.actors.map((a) => {
+        const w = this._getActiveWeapon(a);
+        const wDef = WEAPONS[w?.id || 'pistol'] || WEAPONS.pistol;
+        return {
+          id: a.id,
+          name: a.name,
+          team: a.team,
+          agentRole: a.agentRole || 'duelist',
+          kills: a.kills || 0,
+          deaths: a.deaths || 0,
+          assists: a.assists || 0,
+          alive: Boolean(a.alive),
+          cash: a.cash || 0,
+          weaponName: wDef.name,
+          isPlayer: Boolean(a.isPlayer),
+          isHuman: Boolean(a.isHuman)
+        };
+      }),
       aliveCT,
       aliveT,
       timerText: formatTimer(timerVal),
@@ -4567,6 +4621,7 @@ export class StrikeOpsEngine {
           ca: a.cash,
           k: a.kills,
           d: a.deaths,
+          as: a.assists || 0,
           hb: a.hasBomb ? 1 : 0,
           sl: a.activeSlot,
           pr: a.weapons.primary ? a.weapons.primary.id : null,
@@ -4651,6 +4706,7 @@ export class StrikeOpsEngine {
         actor.cash = sa.ca;
         actor.kills = sa.k;
         actor.deaths = sa.d;
+        actor.assists = sa.as || 0;
         actor.hasBomb = Boolean(sa.hb);
         actor.activeSlot = sa.sl || 'secondary';
         actor.reloading = Boolean(sa.rl);

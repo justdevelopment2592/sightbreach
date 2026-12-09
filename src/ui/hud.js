@@ -276,7 +276,9 @@ export class HUDController {
       this.btnCamHud.classList.toggle('active', isFps);
     }
     if (this.touchAdsBtn && snapshot.fpsAds !== undefined) {
-      this.touchAdsBtn.classList.toggle('active', Boolean(snapshot.fpsAds));
+      const adsOn = Boolean(snapshot.fpsAds);
+      this.touchAdsBtn.classList.toggle('active', adsOn);
+      this.touchAdsBtn.textContent = adsOn ? '✕ ADS' : 'ADS';
     }
     if (this.btnAutoAimHud && snapshot.autoAimEnabled !== undefined) {
       const on = Boolean(snapshot.autoAimEnabled);
@@ -1264,8 +1266,9 @@ export class HUDController {
     this.touchAdsBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const on = this.engine?.toggleAds?.();
-      this.touchAdsBtn.classList.toggle('active', Boolean(on));
+      const on = Boolean(this.engine?.toggleAds?.());
+      this.touchAdsBtn.classList.toggle('active', on);
+      this.touchAdsBtn.textContent = on ? '✕ ADS' : 'ADS';
     });
 
     // Quick Weapon Swap button (Primary <-> Pistol on mobile)

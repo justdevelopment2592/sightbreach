@@ -727,6 +727,7 @@ export class StrikeOpsEngine {
     this.fps.touchFiring = false;
     this.fpsCrosshairEl?.classList.add('hidden');
     this.sniperScopeEl?.classList.add('hidden');
+    document.body.classList.remove('sniper-scoped');
     this.hud?.setScoreboardVisible?.(false);
     this.interactHeld = false;
     this.keys.clear();
@@ -4027,6 +4028,7 @@ export class StrikeOpsEngine {
         }
         if (this.sniperScopeEl) {
           this.sniperScopeEl.classList.toggle('hidden', !isScoped);
+          document.body.classList.toggle('sniper-scoped', isScoped);
           if (isScoped) {
             const viewerAirborne = (viewer.y || 0) > 0.08;
             const sniperMoving = viewerAirborne || viewerMoveFactor > 0.09;
@@ -4045,6 +4047,7 @@ export class StrikeOpsEngine {
       } else {
         this.fpsCrosshairEl?.classList.add('hidden');
         this.sniperScopeEl?.classList.add('hidden');
+        document.body.classList.remove('sniper-scoped');
 
         this.world?.updateVisionCone(
           viewer.x,
@@ -4092,6 +4095,7 @@ export class StrikeOpsEngine {
       }
       this.fpsCrosshairEl?.classList.add('hidden');
       this.sniperScopeEl?.classList.add('hidden');
+      document.body.classList.remove('sniper-scoped');
     }
   }
 

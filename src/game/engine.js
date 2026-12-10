@@ -104,11 +104,13 @@ export class StrikeOpsEngine {
     this.teamIntel = { CT: null, T: null };
     this.autoBuyPreset = this.adManager?.profile?.autoBuyPreset || 'pistol';
     this.playerRole = this.adManager?.profile?.agentRole || 'duelist';
+    this.sniperReleaseFire = this.adManager?.profile?.sniperReleaseFire !== false;
     this.autoAimEnabled = false;
     this.cameraMode = 'fps';
     this.fps = {
       pitch: 0,
       ads: false,
+      firedDuringAds: false,
       sensitivity: 0.0023,
       touchFiring: false
     };
@@ -400,6 +402,7 @@ export class StrikeOpsEngine {
               this._tryFire(this.player, { altFire: true });
             } else {
               this.fps.ads = true;
+              this.fps.firedDuringAds = false;
             }
           }
           return;
@@ -447,7 +450,31 @@ export class StrikeOpsEngine {
       if (e.button === 0) {
         this.mouse.down = false;
       } else if (e.button === 2) {
+        const wasAds = Boolean(this.fps.ads);
+        const isDesktop = !this.touch.active && !this.hud?.touchEnabled;
+        const p = this.player;
+        const canReleaseShoot =
+          wasAds &&
+          isDesktop &&
+          this.sniperReleaseFire &&
+          this.cameraMode === 'fps' &&
+          !this.fps.firedDuringAds &&
+          !this.hud?.isBuyMenuOpen() &&
+          (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED') &&
+          p &&
+          p.alive &&
+          this._getActiveWeaponId(p) === 'sniper';
+
+        if (canReleaseShoot) {
+          // Fire BEFORE unscoping so the shot uses pinpoint SCOPED accuracy!
+          if (this.net.enabled && !this.net.isHost) {
+            this._pendingNetQuickScopeFire = true;
+          } else {
+            this._tryFire(p, { scoped: true });
+          }
+        }
         this.fps.ads = false;
+        this.fps.firedDuringAds = false;
       }
     });
 
@@ -671,7 +698,23 @@ export class StrikeOpsEngine {
       return false;
     }
     this.fps.ads = !this.fps.ads;
+    if (this.fps.ads) this.fps.firedDuringAds = false;
     return this.fps.ads;
+  }
+
+  toggleSniperReleaseFire(silent = false) {
+    this.sniperReleaseFire = !this.sniperReleaseFire;
+    this.adManager?.setSniperReleaseFire?.(this.sniperReleaseFire);
+    if (!silent) {
+      this.hud?.showBanner(
+        this.sniperReleaseFire ? 'SNIPER QUICK-SCOPE: ON' : 'SNIPER QUICK-SCOPE: OFF',
+        this.sniperReleaseFire
+          ? 'RELEASE RIGHT-CLICK SCOPE TO AUTO-SHOOT'
+          : 'MANUAL LEFT-CLICK FIRE WHILE SCOPED',
+        1800
+      );
+    }
+    return this.sniperReleaseFire;
   }
 
   triggerPlayerSkill(slot) {
@@ -2133,7 +2176,12 @@ export class StrikeOpsEngine {
     const moveFactor = Math.min(1, moveSpeed / BASE_MOVE_SPEED);
     const isMoving = moveFactor > 0.08;
     const isAirborne = (actor.y || 0) > 0.08;
-    const isPlayerScoped = Boolean(actor.isPlayer && this.cameraMode === 'fps' && this.fps.ads);
+    const isPlayerScoped = Boolean(
+      opts.scoped || (actor.isPlayer && this.cameraMode === 'fps' && this.fps.ads)
+    );
+    if (actor.isPlayer && this.fps.ads) {
+      this.fps.firedDuringAds = true;
+    }
 
     let baseSpread = def.spread;
     let movePenalty = 0;
@@ -4385,6 +4433,7 @@ export class StrikeOpsEngine {
         : null,
       stimActive: Boolean(p && p.stimTimer > 0),
       autoAimEnabled: this.autoAimEnabled,
+      sniperReleaseFire: Boolean(this.sniperReleaseFire),
       cameraMode: this.cameraMode,
       fpsAds: this.fps.ads
     });
@@ -4587,7 +4636,7 @@ export class StrikeOpsEngine {
     }
 
     if (inp.firing && (this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED')) {
-      this._tryFire(actor);
+      this._tryFire(actor, { scoped: Boolean(inp.scoped) });
     }
   }
 
@@ -4998,6 +5047,7 @@ export class StrikeOpsEngine {
           }
         } else if ((this.phase === 'LIVE' || this.phase === 'BOMB_PLANTED') && this.mouse.down) {
           firing = true;
+          if (this.fps.ads) this.fps.firedDuringAds = true;
         }
       } else {
         // Classic Top-Down pure manual aiming (no auto-aim)
@@ -5053,18 +5103,23 @@ export class StrikeOpsEngine {
       }
     }
 
-    // Send player input to Host at 20Hz (or immediately when firing toggles / jump pressed)
+    // Send player input to Host at 20Hz (or immediately when firing toggles / jump / quick-scope release)
     this.net.inputAccum += dt;
     const sendJump = Boolean(this._pendingNetJump);
-    if (this.net.inputAccum >= 0.05 || firing !== this.net.localFiring || sendJump) {
+    const sendQsFire = Boolean(this._pendingNetQuickScopeFire);
+    const effectiveFiring = firing || sendQsFire;
+    const effectiveScoped = sendQsFire || Boolean(this.cameraMode === 'fps' && this.fps.ads);
+    if (this.net.inputAccum >= 0.05 || effectiveFiring !== this.net.localFiring || sendJump || sendQsFire) {
       this.net.inputAccum = 0;
       this.net.localFiring = firing;
       this._pendingNetJump = false;
+      this._pendingNetQuickScopeFire = false;
       this.mp?.sendPlayerInput({
         moveX: Number(moveX.toFixed(2)),
         moveZ: Number(moveZ.toFixed(2)),
         angle: Number((p?.angle || 0).toFixed(3)),
-        firing,
+        firing: effectiveFiring,
+        scoped: effectiveScoped,
         interactHeld: holdingInteract,
         jump: sendJump
       });

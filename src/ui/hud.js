@@ -22,6 +22,8 @@ export class HUDController {
 
     // Top-right quick actions & killfeed
     this.btnCamHud = document.getElementById('btn-cam-hud');
+    this.btnSniperReleaseHud = document.getElementById('btn-sniper-release-hud');
+    this.btnCtrlSniperRelease = document.getElementById('btn-ctrl-sniper-release');
     this.btnAutoAimHud = document.getElementById('btn-autoaim-hud');
     this.btnAutoBuyHud = document.getElementById('btn-autobuy-hud');
     this.btnBuyHud = document.getElementById('btn-buy-hud');
@@ -274,6 +276,9 @@ export class HUDController {
       const isFps = snapshot.cameraMode === 'fps';
       this.btnCamHud.textContent = isFps ? 'CAM:FPS' : 'CAM:TOP';
       this.btnCamHud.classList.toggle('active', isFps);
+    }
+    if (snapshot.sniperReleaseFire !== undefined) {
+      this._syncSniperReleaseBtns(Boolean(snapshot.sniperReleaseFire));
     }
     if (this.touchAdsBtn && snapshot.fpsAds !== undefined) {
       const adsOn = Boolean(snapshot.fpsAds);
@@ -1093,6 +1098,15 @@ export class HUDController {
       this.engine?.toggleCameraMode();
     });
 
+    // Desktop Sniper Quick-Scope (Release Right-Click to Auto-Shoot) Toggle
+    const handleSniperReleaseToggle = (silent = false) => {
+      const on = Boolean(this.engine?.toggleSniperReleaseFire?.(silent));
+      this._syncSniperReleaseBtns(on);
+    };
+    this.btnSniperReleaseHud?.addEventListener('click', () => handleSniperReleaseToggle(false));
+    this.btnCtrlSniperRelease?.addEventListener('click', () => handleSniperReleaseToggle(true));
+    this._syncSniperReleaseBtns(this.engine?.sniperReleaseFire !== false);
+
     this.btnAutoAimHud?.addEventListener('click', () => {
       this.engine?.toggleAutoAim();
     });
@@ -1351,6 +1365,17 @@ export class HUDController {
     if (this.knobMoveEl) this.knobMoveEl.style.transform = 'translate3d(0px, 0px, 0)';
     if (this.knobAimEl) this.knobAimEl.style.transform = 'translate3d(0px, 0px, 0)';
     this._emitTouchInput();
+  }
+
+  _syncSniperReleaseBtns(on) {
+    if (this.btnSniperReleaseHud) {
+      this.btnSniperReleaseHud.textContent = on ? 'QS:ON' : 'QS:OFF';
+      this.btnSniperReleaseHud.classList.toggle('active', on);
+    }
+    if (this.btnCtrlSniperRelease) {
+      this.btnCtrlSniperRelease.textContent = on ? 'ON' : 'OFF';
+      this.btnCtrlSniperRelease.classList.toggle('active', on);
+    }
   }
 
   _setTouchEnabled(enabled) {

@@ -6391,3 +6391,34 @@ body.touch-mode .touch-btn.accent {
     max-width: 40px;
   }
 }
+
+/* Desktop Sniper Quick-Scope (Release Right-Click to Auto-Shoot) Option */
+body.touch-mode #btn-sniper-release-hud {
+  display: none;
+}
+
+.ctrl-toggle-row {
+  justify-content: space-between;
+}
+
+.ctrl-toggle-btn {
+  margin-left: auto;
+  padding: 3px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(15, 23, 38, 0.85);
+  color: #94a3b8;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.ctrl-toggle-btn.active {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: #34d399;
+  color: #a7f3d0;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.35);
+}

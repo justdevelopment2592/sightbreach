@@ -67,7 +67,8 @@ export class AdAndProfileManager {
           ...parsed,
           defaultWeaponV2: true,
           autoBuyPreset: preset,
-          agentRole
+          agentRole,
+          sniperReleaseFire: parsed.sniperReleaseFire !== false
         };
       }
     } catch {
@@ -82,7 +83,8 @@ export class AdAndProfileManager {
       activeSkin: 'matte',
       defaultWeaponV2: true,
       autoBuyPreset: 'pistol',
-      agentRole: 'duelist'
+      agentRole: 'duelist',
+      sniperReleaseFire: true
     };
   }
 
@@ -135,6 +137,11 @@ export class AdAndProfileManager {
 
   setAgentRole(roleId) {
     this.profile.agentRole = roleId || 'duelist';
+    this._save();
+  }
+
+  setSniperReleaseFire(enabled) {
+    this.profile.sniperReleaseFire = Boolean(enabled);
     this._save();
   }
 
